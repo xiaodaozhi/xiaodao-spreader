@@ -132,14 +132,26 @@ export function getVisibleViewportBounds(): FloatBounds {
   const vv = window.visualViewport;
   const width = vv && vv.width > 0 ? vv.width : window.innerWidth;
   const height = vv && vv.height > 0 ? vv.height : window.innerHeight;
+  const layoutWidth = getLayoutViewportWidth();
+  const layoutHeight = getLayoutViewportHeight();
   const left = vv ? vv.offsetLeft : 0;
   const top = vv ? vv.offsetTop : 0;
   return {
-    left: Math.max(0, Math.min(window.innerWidth, left)),
-    right: Math.max(0, Math.min(window.innerWidth, left + width)),
-    top: Math.max(0, Math.min(window.innerHeight, top)),
-    bottom: Math.max(0, Math.min(window.innerHeight, top + height)),
+    left: Math.max(0, Math.min(layoutWidth, left)),
+    right: Math.max(0, Math.min(layoutWidth, left + width)),
+    top: Math.max(0, Math.min(layoutHeight, top)),
+    bottom: Math.max(0, Math.min(layoutHeight, top + height)),
   };
+}
+
+function getLayoutViewportWidth(): number {
+  const clientWidth = typeof document !== 'undefined' ? document.documentElement?.clientWidth ?? 0 : 0;
+  return clientWidth > 0 ? clientWidth : window.innerWidth;
+}
+
+function getLayoutViewportHeight(): number {
+  const clientHeight = typeof document !== 'undefined' ? document.documentElement?.clientHeight ?? 0 : 0;
+  return clientHeight > 0 ? clientHeight : window.innerHeight;
 }
 
 export function getFloatBounds(boundaryEl?: HTMLElement | null): FloatBounds {
@@ -155,7 +167,7 @@ export function getFloatBounds(boundaryEl?: HTMLElement | null): FloatBounds {
 }
 
 /** 把「视口坐标 x」换算成 fixed 定位的 CSS `right` 值（相对视口右缘的偏移）。
- *  浮层以 position:fixed 挂在视口坐标系，故换算基准恒为 window.innerWidth，与有效边界无关。 */
+ *  window.innerWidth 包含滚动条宽度，而 fixed 定位的布局视口不包含它，必须使用 clientWidth。 */
 export function cssRightFromX(x: number): number {
-  return window.innerWidth - x;
+  return getLayoutViewportWidth() - x;
 }
