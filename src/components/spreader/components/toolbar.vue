@@ -178,6 +178,7 @@ function recompute() {
 let ro: ResizeObserver | null = null;
 
 const menuPosVersion = ref(0);
+let menuPositionRaf = 0;
 
 const menuStyle = computed(() => {
   const btn = moreBtnEl.value;
@@ -196,11 +197,23 @@ const menuStyle = computed(() => {
   };
 });
 
+function scheduleMenuPositionUpdate() {
+  if (!overflowOpen.value || menuPositionRaf) return;
+  menuPositionRaf = requestAnimationFrame(() => {
+    menuPositionRaf = 0;
+    if (overflowOpen.value) menuPosVersion.value++;
+  });
+}
+
 function onWindowResize() {
   if (overflowOpen.value) {
-    menuPosVersion.value++;
+    scheduleMenuPositionUpdate();
     nextTick(() => recompute());
   }
+}
+
+function onWindowScroll() {
+  scheduleMenuPositionUpdate();
 }
 
 function onDocPointerdown(e: PointerEvent) {
@@ -274,6 +287,7 @@ onMounted(() => {
   // mousedown 收不到；pointerdown 先于 touchstart 触发且不受其 preventDefault 影响，鼠标/触摸通吃
   document.addEventListener('pointerdown', onDocPointerdown, true);
   window.addEventListener('resize', onWindowResize);
+  window.addEventListener('scroll', onWindowScroll, true);
   window.addEventListener('load', scheduleRecompute);
   window.addEventListener('orientationchange', scheduleRecompute);
 });
@@ -284,8 +298,10 @@ onBeforeUnmount(() => {
   ro?.disconnect();
   document.removeEventListener('pointerdown', onDocPointerdown, true);
   window.removeEventListener('resize', onWindowResize);
+  window.removeEventListener('scroll', onWindowScroll, true);
   window.removeEventListener('load', scheduleRecompute);
   window.removeEventListener('orientationchange', scheduleRecompute);
+  if (menuPositionRaf) cancelAnimationFrame(menuPositionRaf);
 });
 
 const props = defineProps<{
