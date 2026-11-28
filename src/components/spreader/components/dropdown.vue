@@ -260,6 +260,8 @@ onMounted(() => {
   document.addEventListener('pointerdown', onDocDown);
   window.addEventListener('resize', close);
   window.addEventListener('scroll', close, true);
+  window.visualViewport?.addEventListener('resize', close);
+  window.visualViewport?.addEventListener('scroll', close);
 });
 
 onBeforeUnmount(() => {
@@ -267,6 +269,8 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onDocKeydown);
   window.removeEventListener('resize', close);
   window.removeEventListener('scroll', close, true);
+  window.visualViewport?.removeEventListener('resize', close);
+  window.visualViewport?.removeEventListener('scroll', close);
 });
 </script>
 

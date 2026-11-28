@@ -3,7 +3,7 @@
  * 依据触发器与边界元素（getFloatBounds）计算 left/right + top：
  * 优先向下弹出，下方空间不足时向上翻转，并做边界夹紧。
  */
-import { ref } from 'vue';
+import { ref, onMounted, onBeforeUnmount } from 'vue';
 import { getFloatBounds, cssRightFromX } from '../core/utils';
 
 export interface FloatMenuPosition {
@@ -15,6 +15,17 @@ export interface FloatMenuPosition {
   top: number;
   /** 是否向上翻向弹出（trigger 下方放不下且上方有空间） */
   up: boolean;
+}
+
+export interface FloatMenuPositionOptions {
+  /** 是否仍处于打开状态。关闭时不触发无意义的测量。 */
+  isOpen: () => boolean;
+  /** 当前触发器，需每次读取以跟随页面滚动后的 client 坐标。 */
+  getTrigger: () => HTMLElement | null | undefined;
+  /** 当前边界元素。 */
+  getBoundary: () => HTMLElement | null | undefined;
+  /** 已挂载的菜单，用于重新测量高度和翻向。 */
+  getMenu: () => HTMLElement | null | undefined;
 }
 
 /**
@@ -32,8 +43,9 @@ export interface FloatMenuPosition {
  * 调用约定（与 cf-menu 一致）：先 place(trigger, boundary) 做初始下落放置，
  * 再于 nextTick 后 place(trigger, boundary, menuEl) 量高翻向。
  */
-export function useFloatMenuPosition() {
+export function useFloatMenuPosition(options?: FloatMenuPositionOptions) {
   const pos = ref<FloatMenuPosition>({ top: 0, up: false });
+  let positionRaf = 0;
 
   function place(
     triggerEl: HTMLElement,
@@ -60,5 +72,40 @@ export function useFloatMenuPosition() {
     pos.value = { right, top, up };
   }
 
-  return { pos, place };
+  function refresh() {
+    if (!options?.isOpen()) return;
+    const trigger = options.getTrigger();
+    if (!trigger) return;
+    place(trigger, options.getBoundary(), options.getMenu());
+  }
+
+  function scheduleRefresh() {
+    if (!options || !options.isOpen() || positionRaf) return;
+    positionRaf = requestAnimationFrame(() => {
+      positionRaf = 0;
+      refresh();
+    });
+  }
+
+  function onViewportChange() {
+    scheduleRefresh();
+  }
+
+  onMounted(() => {
+    if (!options) return;
+    window.addEventListener('resize', onViewportChange);
+    window.addEventListener('scroll', onViewportChange, true);
+    window.visualViewport?.addEventListener('resize', onViewportChange);
+    window.visualViewport?.addEventListener('scroll', onViewportChange);
+  });
+
+  onBeforeUnmount(() => {
+    window.removeEventListener('resize', onViewportChange);
+    window.removeEventListener('scroll', onViewportChange, true);
+    window.visualViewport?.removeEventListener('resize', onViewportChange);
+    window.visualViewport?.removeEventListener('scroll', onViewportChange);
+    if (positionRaf) cancelAnimationFrame(positionRaf);
+  });
+
+  return { pos, place, refresh };
 }

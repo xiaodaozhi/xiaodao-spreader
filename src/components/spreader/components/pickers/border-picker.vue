@@ -69,7 +69,12 @@ let colorSubTimer: ReturnType<typeof setTimeout> | undefined;
 interface SubPos { left?: number; right?: number; top: number }
 const colorSubPos = ref<SubPos>({ top: 0 });
 // 复用与条件格式下拉框同一套定位逻辑（useFloatMenuPosition），不再单独写一套
-const { pos, place } = useFloatMenuPosition();
+const { pos, place } = useFloatMenuPosition({
+  isOpen: () => open.value,
+  getTrigger: () => props.triggerEl ?? rootRef.value,
+  getBoundary: () => props.boundaryEl,
+  getMenu: () => menuRef.value,
+});
 
 watch(() => props.modelOpen, (v) => {
   if (v !== undefined && v !== open.value) {

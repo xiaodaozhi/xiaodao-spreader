@@ -107,12 +107,16 @@ onMounted(() => {
   document.addEventListener('pointerdown', onDocDown, true);
   window.addEventListener('resize', onClose);
   window.addEventListener('scroll', onClose, true);
+  window.visualViewport?.addEventListener('resize', onClose);
+  window.visualViewport?.addEventListener('scroll', onClose);
 });
 
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocDown, true);
   window.removeEventListener('resize', onClose);
   window.removeEventListener('scroll', onClose, true);
+  window.visualViewport?.removeEventListener('resize', onClose);
+  window.visualViewport?.removeEventListener('scroll', onClose);
 });
 
 function onDocDown(e: PointerEvent) {

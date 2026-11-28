@@ -246,6 +246,8 @@ onMounted(() => {
   document.addEventListener('keydown', onDocKeydown);
   window.addEventListener('resize', closeListMenu);
   window.addEventListener('scroll', onScrollClose, true);
+  window.visualViewport?.addEventListener('resize', closeListMenu);
+  window.visualViewport?.addEventListener('scroll', closeListMenu);
 });
 
 onBeforeUnmount(() => {
@@ -255,6 +257,8 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onDocKeydown);
   window.removeEventListener('resize', closeListMenu);
   window.removeEventListener('scroll', onScrollClose, true);
+  window.visualViewport?.removeEventListener('resize', closeListMenu);
+  window.visualViewport?.removeEventListener('scroll', closeListMenu);
 });
 </script>
 

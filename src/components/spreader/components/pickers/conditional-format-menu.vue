@@ -49,7 +49,12 @@ const highlightCanUp = ref(false);
 const highlightCanDown = ref(false);
 const clearCanUp = ref(false);
 const clearCanDown = ref(false);
-const { pos, place } = useFloatMenuPosition();
+const { pos, place } = useFloatMenuPosition({
+  isOpen: () => open.value,
+  getTrigger: () => btnRef.value,
+  getBoundary: () => props.boundaryEl,
+  getMenu: () => menuRef.value?.closest('.cf-menu') as HTMLElement | null,
+});
 interface SubPos { left?: number; right?: number; top: number }
 const highlightSubPos = ref<SubPos>({ top: 0 });
 const clearSubPos = ref<SubPos>({ top: 0 });
@@ -238,13 +243,9 @@ function pickClear(scope: 'selection' | 'sheet') {
 
 onMounted(() => {
   document.addEventListener('pointerdown', onDocDown);
-  window.addEventListener('resize', close);
-  window.addEventListener('scroll', close, true);
 });
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocDown);
-  window.removeEventListener('resize', close);
-  window.removeEventListener('scroll', close, true);
 });
 </script>
 

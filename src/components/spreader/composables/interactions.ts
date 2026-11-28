@@ -4072,6 +4072,13 @@ export function createInteractions(
   }
 
   function setupLifecycle() {
+    const closeViewportOverlays = () => {
+      ctxMenu.value = null;
+      closeFilterPopup();
+      closeValidationDropdown();
+      closeDimPanel();
+    };
+
     onMounted(() => {
       const pw = resolveSize(s.props.width);
       const ph = resolveSize(s.props.height);
@@ -4079,6 +4086,10 @@ export function createInteractions(
         resizeObs = new ResizeObserver(() => applySize());
         if (so.wrapperRef.value) resizeObs.observe(so.wrapperRef.value);
       }
+      window.addEventListener('resize', closeViewportOverlays);
+      window.addEventListener('scroll', closeViewportOverlays, true);
+      window.visualViewport?.addEventListener('resize', closeViewportOverlays);
+      window.visualViewport?.addEventListener('scroll', closeViewportOverlays);
       nextTick(() => {
         applySize();
         so.focusEditInput();
@@ -4224,6 +4235,10 @@ export function createInteractions(
 
     onBeforeUnmount(() => {
       resizeObs?.disconnect();
+      window.removeEventListener('resize', closeViewportOverlays);
+      window.removeEventListener('scroll', closeViewportOverlays, true);
+      window.visualViewport?.removeEventListener('resize', closeViewportOverlays);
+      window.visualViewport?.removeEventListener('scroll', closeViewportOverlays);
     });
   }
 

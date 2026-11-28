@@ -51,6 +51,7 @@ const TOOL_KEYS = [
 
 const rootEl = ref<HTMLElement | null>(null);
 const overflowMenuEl = ref<HTMLElement | null>(null);
+const overflowMenuWrapEl = ref<HTMLElement | null>(null);
 const moreBtnEl = ref<HTMLElement | null>(null);
 const textColorArrowRef = ref<HTMLElement | null>(null);
 const fillColorArrowRef = ref<HTMLElement | null>(null);
@@ -187,12 +188,19 @@ const menuStyle = computed(() => {
     return { ...props.themeVars, ...base };
   }
   void menuPosVersion.value;
+  void overflowOpen.value;
   const rect = btn.getBoundingClientRect();
   const b = getFloatBounds(props.boundaryEl);
+  const menuHeight = overflowMenuWrapEl.value?.offsetHeight ?? 0;
+  const idealTop = rect.bottom + 4;
+  const lower = Math.min(b.top + 8, idealTop);
+  const top = menuHeight > 0
+    ? Math.max(lower, Math.min(b.bottom - menuHeight - 8, idealTop))
+    : idealTop;
   return {
     ...props.themeVars,
     position: 'fixed' as const,
-    top: `${rect.bottom + 4}px`,
+    top: `${top}px`,
     right: `${cssRightFromX(Math.min(rect.right, b.right))}px`,
   };
 });
@@ -233,7 +241,12 @@ function onDocPointerdown(e: PointerEvent) {
 
 function toggleOverflow() {
   overflowOpen.value = !overflowOpen.value;
-  if (overflowOpen.value) nextTick(onOverflowScroll);
+  if (overflowOpen.value) {
+    nextTick(() => {
+      menuPosVersion.value++;
+      onOverflowScroll();
+    });
+  }
 }
 
 // 点击溢出菜单中的「查找」项：触发查找后自动关闭溢出菜单
@@ -288,6 +301,8 @@ onMounted(() => {
   document.addEventListener('pointerdown', onDocPointerdown, true);
   window.addEventListener('resize', onWindowResize);
   window.addEventListener('scroll', onWindowScroll, true);
+  window.visualViewport?.addEventListener('resize', onWindowResize);
+  window.visualViewport?.addEventListener('scroll', onWindowScroll);
   window.addEventListener('load', scheduleRecompute);
   window.addEventListener('orientationchange', scheduleRecompute);
 });
@@ -299,6 +314,8 @@ onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocPointerdown, true);
   window.removeEventListener('resize', onWindowResize);
   window.removeEventListener('scroll', onWindowScroll, true);
+  window.visualViewport?.removeEventListener('resize', onWindowResize);
+  window.visualViewport?.removeEventListener('scroll', onWindowScroll);
   window.removeEventListener('load', scheduleRecompute);
   window.removeEventListener('orientationchange', scheduleRecompute);
   if (menuPositionRaf) cancelAnimationFrame(menuPositionRaf);
@@ -1608,6 +1625,7 @@ const freezeOptions = computed<FontOption[]>(() => {
     <Transition name="menu-pop">
       <div
         v-show="overflowOpen"
+        ref="overflowMenuWrapEl"
         class="overflow-menu-wrap sp-spreader-overlay"
         :class="{ 'no-anim': skipCloseAnim, 'dark': spTheme === 'dark', 'toolbar--readonly': props.editable === false }"
         :style="menuStyle"
@@ -1743,6 +1761,7 @@ const freezeOptions = computed<FontOption[]>(() => {
 .overflow-menu-wrap.no-anim { transition: none !important; }
 .overflow-menu {
   max-height: calc(100vh - 80px);
+  max-height: calc(100dvh - 80px);
   overflow-y: auto;
   scrollbar-width: none;
   display: flex;

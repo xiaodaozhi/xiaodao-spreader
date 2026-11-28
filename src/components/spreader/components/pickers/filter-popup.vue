@@ -257,11 +257,19 @@ onMounted(async () => {
   searchInputRef.value?.focus();
   document.addEventListener('pointerdown', onPointerDown, true);
   document.addEventListener('keydown', onKeydown, true);
+  window.addEventListener('resize', props.close);
+  window.addEventListener('scroll', props.close, true);
+  window.visualViewport?.addEventListener('resize', props.close);
+  window.visualViewport?.addEventListener('scroll', props.close);
 });
 
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onPointerDown, true);
   document.removeEventListener('keydown', onKeydown, true);
+  window.removeEventListener('resize', props.close);
+  window.removeEventListener('scroll', props.close, true);
+  window.visualViewport?.removeEventListener('resize', props.close);
+  window.visualViewport?.removeEventListener('scroll', props.close);
 });
 </script>
 

@@ -127,16 +127,30 @@ export interface FloatBounds {
   bottom: number;
 }
 
-export function getFloatBounds(boundaryEl?: HTMLElement | null): FloatBounds {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const r = boundaryEl?.getBoundingClientRect() ?? null;
-  if (!r) return { left: 0, right: vw, top: 0, bottom: vh };
+/** 浏览器当前可见视口（client 坐标）。键盘打开时 visualViewport 高度会缩短。 */
+export function getVisibleViewportBounds(): FloatBounds {
+  const vv = window.visualViewport;
+  const width = vv && vv.width > 0 ? vv.width : window.innerWidth;
+  const height = vv && vv.height > 0 ? vv.height : window.innerHeight;
+  const left = vv ? vv.offsetLeft : 0;
+  const top = vv ? vv.offsetTop : 0;
   return {
-    left: Math.max(0, Math.min(vw, r.left)),
-    right: Math.max(0, Math.min(vw, r.right)),
-    top: Math.max(0, Math.min(vh, r.top)),
-    bottom: Math.max(0, Math.min(vh, r.bottom)),
+    left: Math.max(0, Math.min(window.innerWidth, left)),
+    right: Math.max(0, Math.min(window.innerWidth, left + width)),
+    top: Math.max(0, Math.min(window.innerHeight, top)),
+    bottom: Math.max(0, Math.min(window.innerHeight, top + height)),
+  };
+}
+
+export function getFloatBounds(boundaryEl?: HTMLElement | null): FloatBounds {
+  const viewport = getVisibleViewportBounds();
+  const r = boundaryEl?.getBoundingClientRect() ?? null;
+  if (!r) return viewport;
+  return {
+    left: Math.max(viewport.left, Math.min(viewport.right, r.left)),
+    right: Math.max(viewport.left, Math.min(viewport.right, r.right)),
+    top: Math.max(viewport.top, Math.min(viewport.bottom, r.top)),
+    bottom: Math.max(viewport.top, Math.min(viewport.bottom, r.bottom)),
   };
 }
 
