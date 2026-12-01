@@ -993,6 +993,7 @@ const setDimInputRef = (el: unknown) => {
         :ref="setEditInputRef"
         class="cell-editor"
         :readonly="!props.editable"
+        :writingsuggestions="coreState.editingCell ? undefined : 'false'"
         :value="coreState.editValue"
         :style="interactions.editInputStyle"
         @input="interactions.onEditInput"
