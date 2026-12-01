@@ -366,6 +366,8 @@ export function createInteractions(
     cvs.style.width = W + 'px';
     cvs.style.height = H + 'px';
     rCtx.setTransform(rDpr, 0, 0, rDpr, 0, 0);
+    // 单元格布局算出的是文字左端。复用画布时，上帧行列标题的居中锚点仍然有效。
+    rCtx.textAlign = 'left';
     const sx = s.scrollX.value;
     const sy = s.scrollY.value;
     const HW = HEADER_WIDTH;
@@ -1299,6 +1301,7 @@ export function createInteractions(
     cvs.style.width = W + 'px';
     cvs.style.height = H + 'px';
     frozenCtx.setTransform(rDpr, 0, 0, rDpr, 0, 0);
+    frozenCtx.textAlign = 'left';
     frozenCtx.clearRect(0, 0, W, H);
 
     const { frozenRowsHeight, frozenColumnsWidth } = s.getFrozenMetrics();

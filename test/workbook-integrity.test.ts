@@ -187,3 +187,54 @@ test('one frozen row does not extend the body iteration interval during deep scr
   ui.render();
   assert.ok(atTop > 0 && calls <= atTop + 30, 'body traversal must remain bounded by viewport size');
 });
+
+test('cell text retains its edges after centered headers are painted on the same canvas', t => {
+  const { s, us, so, bm } = fullStack();
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { devicePixelRatio: 1 } });
+  t.after(() => {
+    if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
+  });
+  s.setCellValue(0, 0, '项目');
+  const right = s.registerStyle({ textAlign: 'right' });
+  s.cells['1,0'] = { value: '100%', styleId: right };
+  s.cells['1,1'] = { value: '75%', styleId: right };
+  s.setCellValue(2, 0, '0');
+  s.cells['2,1'] = { value: '96', styleId: s.registerStyle({ fontWeight: 'bold' }) };
+  s.cells['0,2'] = { value: '合并项目', styleId: s.registerStyle({ textAlign: 'center' }) };
+  s.merges['0,2'] = { startCol: 0, endCol: 1, startRow: 2, endRow: 2 };
+
+  const painted = new Map<string, { left: number; right: number }>();
+  const stack: CanvasTextAlign[] = [];
+  const state = {
+    textAlign: 'start' as CanvasTextAlign,
+    save() { stack.push(this.textAlign); },
+    restore() { this.textAlign = stack.pop()!; },
+    measureText(value: string) { return { width: value.length * 10 }; },
+    fillText(value: string, x: number) {
+      const { width } = this.measureText(value);
+      const left = this.textAlign === 'center' ? x - width / 2 : this.textAlign === 'right' ? x - width : x;
+      painted.set(value, { left, right: left + width });
+    },
+  };
+  const ctx = new Proxy(state, { get: (obj, key) => Reflect.get(obj, key) ?? (() => {}) });
+  so.canvasRef.value = { getContext: () => ctx, style: {} } as unknown as HTMLCanvasElement;
+  so.wrapperRef.value = { getBoundingClientRect: () => ({ width: 600, height: 300 }) } as HTMLDivElement;
+  const ui = createInteractions(s, us, bm, so);
+  for (let frame = 0; frame < 2; frame++) {
+    painted.clear();
+    ui.render();
+    const a1 = s.cellToScreenRect(0, 0), b1 = s.cellToScreenRect(0, 1);
+    assert.equal(painted.get('项目')?.left, a1.x + 5);
+    assert.equal(painted.get('100%')?.right, b1.x + b1.width - 5);
+    assert.equal(painted.get('75%')?.right, b1.x + b1.width - 5);
+    const c1 = s.cellToScreenRect(0, 2);
+    assert.equal(painted.get('0')?.right, c1.x + c1.width - 5);
+    assert.equal(painted.get('96')?.right, c1.x + c1.width - 5);
+    const merged = painted.get('合并项目')!;
+    assert.equal((merged.left + merged.right) / 2, (a1.x + b1.x + b1.width) / 2);
+    const header = painted.get('A')!;
+    assert.equal((header.left + header.right) / 2, a1.x + a1.width / 2);
+  }
+});
