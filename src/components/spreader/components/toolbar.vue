@@ -82,7 +82,7 @@ function isOverflow(key: string): boolean {
  *  配合 :disabled 避免 Vue 警告 "Invalid Teleport target: undefined"。 */
 const overflowMenuTarget = computed<HTMLElement | undefined>(() => {
   const el = overflowMenuEl.value;
-  return el instanceof HTMLElement ? el : undefined;
+  return typeof HTMLElement !== 'undefined' && el instanceof HTMLElement ? el : undefined;
 });
 /** 只有当 overflowMenuEl 已就绪时才允许 Teleport，避免 Vue 在 ref 为 null 时仍然检查 to 属性 */
 function teleportDisabled(key: string): boolean {

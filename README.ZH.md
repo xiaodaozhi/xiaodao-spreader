@@ -114,6 +114,7 @@ pnpm dev
 <script setup lang="ts">
 import { ref } from 'vue';
 import Spreader from 'xiaodao-spreader';
+import 'xiaodao-spreader/style.css';
 import type { SheetModelData } from 'xiaodao-spreader';
 
 const myData = ref<SheetModelData[]>([
@@ -173,6 +174,7 @@ const myData = ref<SheetModelData[]>([
 <script setup lang="ts">
 import { ref } from 'vue';
 import Spreader from 'xiaodao-spreader';
+import 'xiaodao-spreader/style.css';
 import type { SheetModelData } from 'xiaodao-spreader';
 
 const myData = ref<SheetModelData[]>([]);
@@ -821,6 +823,7 @@ pnpm build:demo
 |------|------|
 | `dist/xiaodao-spreader.es.js` | ES 模块（供打包器使用） |
 | `dist/xiaodao-spreader.umd.js` | UMD 包（供 `<script>` 直接引用） |
+| `dist/xiaodao-spreader.cjs` | CommonJS 入口，用于 Node 或打包工具 |
 | `dist/style.css` | 提取的样式表 |
 | `dist/types/` | TypeScript 声明文件 |
 

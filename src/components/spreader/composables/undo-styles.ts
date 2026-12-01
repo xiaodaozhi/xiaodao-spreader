@@ -3,14 +3,13 @@
  * 维护 undo / redo 快照与格式刷，以及字体 / 字号 / 对齐 / 文字与填充色 / 数字格式
  * 等工具栏 UI 状态，并执行对应样式的读取与写入。
  */
-import { ref, computed, watch, nextTick, type ComputedRef, type Ref } from 'vue';
+import { ref, computed, watch, nextTick, markRaw, type ComputedRef, type Ref } from 'vue';
 import { UNDO_MAX, FONT_FAMILIES, FONT_SIZES, H_ALIGN_OPTIONS, V_ALIGN_OPTIONS, DEFAULT_FONT_SIZE, t } from '../core/constants';
 import type { FontOption } from '../core/constants';
 import type { CoreState } from './core-state';
 import type { CellData, CellStyle, SheetState } from '../core/types';
 import { cloneCells as _cloneCellsFromPool } from '../core/style-pool';
 import { buildNumberFormatPresets, NF_CUSTOM, NF_MIXED, NF_GENERAL, NF_MAX_DECIMALS, NF_MIN_DECIMALS, isGeneralFormat, isDecimalsAdjustable, getEffectiveDecimals, adjustNumberFormatDecimals, normalizeNumberFormatForDisplay, type NFOption } from '../core/number-format';
-import { computeCellValue } from '../core/formula';
 
 // ============ 共享 UndoStyles 接口 ============
 export interface UndoStylesState {
@@ -18,6 +17,7 @@ export interface UndoStylesState {
   undoStack: Ref<UndoSnap[]>;
   redoStack: Ref<UndoSnap[]>;
   cloneCells: (src: Record<string, CellData>) => Record<string, CellData>;
+  markSheetCellsChanged: (sheet: SheetState, keys: Iterable<string>) => void;
   takeSnap: () => UndoSnap;
   restoreSnap: (s: UndoSnap) => void;
   saveUndo: () => void;
@@ -109,9 +109,10 @@ export interface UndoStylesState {
   onDecreaseDecimals: () => void;
 }
 
+type CellBlocks = Map<string, Record<string, CellData>>;
+type SavedSheet = { metadata: Omit<SheetState, 'cells'>; blocks: CellBlocks };
 interface UndoSnap {
-  sheets: SheetState[];
-  styles: CellStyle[];
+  sheets: SavedSheet[];
   activeSheetIndex: number;
 }
 
@@ -133,45 +134,70 @@ export function createUndoStyles(
     return _cloneCellsFromPool(src);
   }
 
+  // A checkpoint shares all untouched cell blocks with the preceding checkpoint.
+  // A block holds at most 16 × 16 cells, including for very wide/sparse sheets.
+  const checkpoints = new WeakMap<SheetState, { blocks: CellBlocks; dirty: Set<string> }>();
+  const metadataCache = new WeakMap<SheetState, ComputedRef<Omit<SheetState, 'cells'>>>();
+  function markSheetCellsChanged(sheet: SheetState, keys: Iterable<string>) {
+    const checkpoint = checkpoints.get(sheet);
+    if (checkpoint) for (const key of keys) checkpoint.dirty.add(key);
+  }
+
+  function checkpoint(sheet: SheetState): CellBlocks {
+    let state = checkpoints.get(sheet);
+    if (!state) {
+      state = { blocks: new Map(), dirty: new Set(Object.keys(sheet.cells)) };
+      checkpoints.set(sheet, state);
+    }
+    if (!state.dirty.size) return state.blocks;
+    const blocks = new Map(state.blocks);
+    const copied = new Set<string>();
+    for (const key of state.dirty) {
+      const [col, row] = key.split(',').map(Number) as [number, number];
+      const id = Math.floor(col / 16) + ',' + Math.floor(row / 16);
+      if (!copied.has(id)) {
+        blocks.set(id, { ...blocks.get(id) });
+        copied.add(id);
+      }
+      const block = blocks.get(id)!;
+      const cell = sheet.cells[key];
+      if (cell) block[key] = { ...cell };
+      else Reflect.deleteProperty(block, key);
+    }
+    for (const id of copied) if (!Object.keys(blocks.get(id)!).length) blocks.delete(id);
+    state.blocks = blocks;
+    state.dirty.clear();
+    return blocks;
+  }
+
   function takeSnap(): UndoSnap {
     sheetsCtx.saveSheet();
-    return {
-      sheets: sheetsCtx.sheets.value.map((sh) => ({
-        id: sh.id, name: sh.name,
-        cells: cloneCells(sh.cells),
-        styles: [...sh.styles],
-        borders: sh.borders ? [...sh.borders] : [{}],
-        merges: sh.merges ? { ...sh.merges } : {},
-        selection: sh.selection ? { ...sh.selection } : null,
-        activeCell: sh.activeCell ? { ...sh.activeCell } : { col: 0, row: 0 },
-        scrollX: sh.scrollX, scrollY: sh.scrollY,
-        colWidths: [...sh.colWidths], rowHeights: [...sh.rowHeights],
-        colCount: sh.colCount, rowCount: sh.rowCount,
-        freeze: { ...sh.freeze },
-        filter: sh.filter ? JSON.parse(JSON.stringify(sh.filter)) : null,
-        conditionalFormats: sh.conditionalFormats ? sh.conditionalFormats.map((r) => ({ ...r, ranges: r.ranges.map((rg) => ({ ...rg })) })) : [],
-        dataValidations: sh.dataValidations ? sh.dataValidations.map((r) => ({ ...r, ranges: (r.ranges ?? []).map((rg) => ({ ...rg })) })) : [],
-        rowOutlines: sh.rowOutlines ? sh.rowOutlines.map((o) => ({ ...o })) : [],
-        columnOutlines: sh.columnOutlines ? sh.columnOutlines.map((o) => ({ ...o })) : [],
-        notes: sh.notes ? Object.fromEntries(Object.entries(sh.notes).map(([id, n]) => [id, { ...n }])) : {},
-      })),
-      styles: [...s.styles],
+    return markRaw({
+      sheets: sheetsCtx.sheets.value.map(sheet => {
+        let metadata = metadataCache.get(sheet);
+        if (!metadata) {
+          metadata = computed(() => {
+            const { cells: _cells, ...rest } = sheet;
+            return JSON.parse(JSON.stringify(rest)) as Omit<SheetState, 'cells'>;
+          });
+          metadataCache.set(sheet, metadata);
+        }
+        return { metadata: metadata.value, blocks: checkpoint(sheet) };
+      }),
       activeSheetIndex: sheetsCtx.activeSheetIndex.value,
-    };
+    });
   }
 
   function restoreSnap(snap: UndoSnap) {
     const liveSheets = sheetsCtx.sheets.value;
-    sheetsCtx.sheets.value = snap.sheets.map((x, i) => {
-      // preserve current freeze state - freeze is view state, not cell data; must not be reverted by undo
-      const currentFreeze = liveSheets[i]?.freeze ?? { rows: 0, cols: 0 };
-      return {
-        ...x,
-        cells: cloneCells(x.cells),
-        styles: [...x.styles],
-        borders: x.borders ? [...x.borders] : [{}],
-        freeze: { rows: currentFreeze.rows, cols: currentFreeze.cols },
-      };
+    sheetsCtx.sheets.value = snap.sheets.map(({ metadata, blocks }) => {
+      const sheet = JSON.parse(JSON.stringify(metadata)) as SheetState;
+      const live = liveSheets.find(sh => sh.id === sheet.id);
+      if (live) sheet.freeze = { ...live.freeze };
+      sheet.rowHeights = sheet.rowHeights.map(height => height ?? undefined);
+      sheet.cells = {};
+      for (const block of blocks.values()) Object.assign(sheet.cells, cloneCells(block));
+      return sheet;
     });
     sheetsCtx.loadSheet(Math.max(0, Math.min(snap.activeSheetIndex, sheetsCtx.sheets.value.length - 1)));
     s.formulaDeps.rebuild(s.cells, s.colCount, s.rowCount);
@@ -182,7 +208,8 @@ export function createUndoStyles(
     if (!s.editable.value) return;
     const snap = takeSnap();
     const last = undoStack.value[undoStack.value.length - 1];
-    if (last && JSON.stringify(last) === JSON.stringify(snap)) return;
+    if (last && last.activeSheetIndex === snap.activeSheetIndex && last.sheets.length === snap.sheets.length
+      && snap.sheets.every((sh, i) => sh.metadata === last.sheets[i]!.metadata && sh.blocks === last.sheets[i]!.blocks)) return;
     undoStack.value.push(snap);
     redoStack.value = [];
     if (undoStack.value.length > UNDO_MAX) undoStack.value.shift();
@@ -718,7 +745,7 @@ export function createUndoStyles(
         // 公式单元格：用计算结果判定是否为数值（与单元格显示/对齐一致）；
         // 否则 raw 是公式串，isNumericValue 判为 false 会被误判为不可调整。
         const effectiveValue = value.startsWith('=')
-          ? computeCellValue(c, r, s.cells, s.colCount, s.rowCount)
+          ? s.getCellValue(c, r)
           : value;
         if (!isDecimalsAdjustable(nf, effectiveValue)) continue;
         out.push({ key: k, nf, decimals: getEffectiveDecimals(nf, effectiveValue) });
@@ -790,6 +817,7 @@ export function createUndoStyles(
     undoStack,
     redoStack,
     cloneCells,
+    markSheetCellsChanged,
     takeSnap,
     restoreSnap,
     saveUndo,

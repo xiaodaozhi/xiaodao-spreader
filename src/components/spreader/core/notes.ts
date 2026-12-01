@@ -81,13 +81,13 @@ export function setNote(
   notes: Record<string, CellNote>,
 ): CellNote {
   const key = cellKey(col, row);
-  const cell = cells[key] || (cells[key] = { value: '' });
+  const cell = cells[key] ?? { value: '' };
   if (cell.noteId && notes[cell.noteId]) {
     removeFromRecord(notes, cell.noteId!);
   }
   const note = createNote(text, author);
   notes[note.id] = note;
-  cell.noteId = note.id;
+  cells[key] = { ...cell, noteId: note.id };
   return note;
 }
 
@@ -116,11 +116,9 @@ export function removeNote(
   if (!cell || !cell.noteId) return undefined;
   const removed = notes[cell.noteId];
   removeFromRecord(notes, cell.noteId!);
-  cell.noteId = undefined;
-  // cell 仅剩空 value 时回收该键，保持稀疏结构
-  if (Object.keys(cell).length === 1 && 'value' in cell && cell.value === '') {
-    removeFromRecord(cells, key);
-  }
+  const { noteId: _removed, ...rest } = cell;
+  if (!rest.value && !rest.styleId) Reflect.deleteProperty(cells, key);
+  else cells[key] = rest;
   return removed;
 }
 

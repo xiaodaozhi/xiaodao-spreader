@@ -56,7 +56,6 @@ const props = withDefaults(defineProps<{
 
 // ============ v-model:data ============
 const modelData = defineModel<SheetModelData[]>('data', { default: () => [] });
-const lastEmittedDataRef = { value: '' };
 
 // ============ 创建各模块实例 ============
 const coreStateRaw = createCoreState(
@@ -114,8 +113,6 @@ const sheetsOpsRaw = createSheetsOps(
   coreStateRaw,
   undoStylesRaw,
   modelData,
-  undefined,
-  lastEmittedDataRef,
 );
 
 // 将 sheetsCtx 的实际引用替换为 sheetsOps 的
@@ -135,7 +132,10 @@ const interactionsRaw = createInteractions(
   undoStylesRaw,
   bordersMergeRaw,
   sheetsOpsRaw,
-  lastEmittedDataRef,
+  () => {
+    closeEditOverlays();
+    findReplaceRaw.close();
+  },
 );
 
 // 生命周期 / watch 装配
@@ -146,9 +146,8 @@ const findReplaceRaw = createFindReplace(
   coreStateRaw,
   undoStylesRaw,
   sheetsOpsRaw,
-  lastEmittedDataRef,
 );
-findReplaceRaw.setupLifecycle();
+
 
 // ============ reactive 包装：模板自动解包 ref/computed ============
 const coreState = reactive(coreStateRaw) as unknown as UnwrapRef<CoreState>;
@@ -646,11 +645,22 @@ const setEditInputRef = (el: unknown) => {
 const setDimInputRef = (el: unknown) => {
   interactionsRaw.dimInputRef.value = el as HTMLInputElement | null;
 };
+const gridDescription = computed(() => {
+  const { col, row } = coreStateRaw.activeCell.value;
+  const address = colToLabel(col) + (row + 1);
+  const locale = coreStateRaw.locale.value;
+  const sel = coreStateRaw.selection.value;
+  const range = sel && (sel.startCol !== sel.endCol || sel.startRow !== sel.endRow)
+    ? colToLabel(sel.startCol) + (sel.startRow + 1) + '–' + colToLabel(sel.endCol) + (sel.endRow + 1) : '';
+  const mode = !props.editable ? t(locale, 'gridReadOnly') : coreStateRaw.editingCell.value ? t(locale, 'gridEditing') : '';
+  return [address, coreStateRaw.getCellValue(col, row) || t(locale, 'gridEmpty'), range, mode].filter(Boolean).join(', ');
+});
 </script>
 
 <template>
   <div
     class="spreadsheet-outer"
+    @keydown="findReplaceRaw.onShortcut"
     :class="{ dark: spTheme === 'dark' }"
     :style="sheetsOps.outerStyle"
   >
@@ -966,8 +976,17 @@ const setDimInputRef = (el: unknown) => {
     <div
       :ref="setWrapperRef"
       class="spreadsheet-wrapper"
+      role="grid"
+      :aria-label="t(coreState.locale, 'gridLabel')"
+      :aria-readonly="!props.editable"
+      :aria-rowcount="coreState.rowCount"
+      :aria-colcount="coreState.colCount"
     >
+      <div class="sp-sr-only" role="row" :aria-rowindex="coreState.activeCell.row + 1">
+        <span role="gridcell" aria-selected="true" :aria-colindex="coreState.activeCell.col + 1" aria-live="polite">{{ gridDescription }}</span>
+      </div>
       <canvas
+        :aria-label="gridDescription"
         :ref="setCanvasRef"
         class="grid-canvas"
         tabindex="0"
@@ -976,6 +995,7 @@ const setDimInputRef = (el: unknown) => {
         @mouseup="interactions.onMouseUp"
         @mouseleave="interactions.onMouseLeave"
         @dblclick="interactions.onDblClick"
+        @paste="interactions.onEditPaste"
         @wheel.prevent="interactions.onWheel"
         @focus="sheetsOps.onCanvasFocus"
         @keydown="interactions.onKeydown"
@@ -983,6 +1003,7 @@ const setDimInputRef = (el: unknown) => {
         @touchstart.prevent="interactions.onTouchStart"
         @touchmove.prevent="interactions.onTouchMove"
         @touchend="interactions.onTouchEnd"
+        @touchcancel="interactions.onTouchCancel"
       />
       <canvas
         :ref="setFreezeCanvasRef"
@@ -992,6 +1013,7 @@ const setDimInputRef = (el: unknown) => {
       <textarea
         :ref="setEditInputRef"
         class="cell-editor"
+        :aria-label="gridDescription"
         :readonly="!props.editable"
         :writingsuggestions="coreState.editingCell ? undefined : 'false'"
         :value="coreState.editValue"
@@ -1010,8 +1032,7 @@ const setDimInputRef = (el: unknown) => {
         :style="{ top: interactions.vScrollbarTop + 'px', height: `calc(100% - ${interactions.vScrollbarTop + SB_SIZE}px)` }"
       >
         <button
-          class="sb-btn sb-btn--up"
-          title=""
+          class="sb-btn sb-btn--up" :aria-label="t(coreState.locale, 'scrollUp')"
           @mousedown.prevent="sheetsOps.clampScroll(null, coreState.scrollY - 50); interactions.scheduleRender()"
         >
           <span class="sb-arrow sb-arrow--up" />
@@ -1027,7 +1048,7 @@ const setDimInputRef = (el: unknown) => {
           />
         </div>
         <button
-          class="sb-btn sb-btn--down"
+          class="sb-btn sb-btn--down" :aria-label="t(coreState.locale, 'scrollDown')"
           @mousedown.prevent="sheetsOps.clampScroll(null, coreState.scrollY + 50); interactions.scheduleRender()"
         >
           <span class="sb-arrow sb-arrow--down" />
@@ -1040,7 +1061,7 @@ const setDimInputRef = (el: unknown) => {
         :style="{ left: interactions.hScrollbarLeft + 'px', width: `calc(100% - ${interactions.hScrollbarLeft + SB_SIZE}px)` }"
       >
         <button
-          class="sb-btn sb-btn--left"
+          class="sb-btn sb-btn--left" :aria-label="t(coreState.locale, 'scrollLeft')"
           @mousedown.prevent="sheetsOps.clampScroll(coreState.scrollX - 50, null); interactions.scheduleRender()"
         >
           <span class="sb-arrow sb-arrow--left" />
@@ -1056,7 +1077,7 @@ const setDimInputRef = (el: unknown) => {
           />
         </div>
         <button
-          class="sb-btn sb-btn--right"
+          class="sb-btn sb-btn--right" :aria-label="t(coreState.locale, 'scrollRight')"
           @mousedown.prevent="sheetsOps.clampScroll(coreState.scrollX + 50, null); interactions.scheduleRender()"
         >
           <span class="sb-arrow sb-arrow--right" />
@@ -1392,7 +1413,9 @@ const setDimInputRef = (el: unknown) => {
 .grid-canvas { position: absolute; top: 0; left: 0; display: block; outline: none; cursor: cell; }
 .grid-canvas--freeze { pointer-events: none; z-index: 1; }
 .grid-canvas:not(.grid-canvas--freeze) { z-index: 0; }
-.grid-canvas:focus { outline: none; }
+.sp-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.spreadsheet-wrapper:focus-within { outline: 2px solid var(--sp-active-cell-border, #3478ca); outline-offset: -2px; }
+.grid-canvas:focus-visible { outline: 2px solid var(--sp-active-cell-border, #3478ca); outline-offset: -2px; }
 .v-scrollbar { position: absolute; right: 0; top: 0; width: 11px; height: calc(100% - 11px); display: flex; flex-direction: column; background: var(--sp-wrapper-bg); z-index: 3; }
 .h-scrollbar { position: absolute; left: 0; bottom: 0; height: 11px; width: calc(100% - 11px); display: flex; background: var(--sp-wrapper-bg); z-index: 3; }
 .sb-corner { position: absolute; right: 0; bottom: 0; width: 11px; height: 11px; background: var(--sp-wrapper-bg); z-index: 3; }

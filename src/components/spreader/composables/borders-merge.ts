@@ -4,7 +4,8 @@
  * 合并拆分单元格、复制 / 剪切 / 粘贴、选区求和 / 平均 / 计数。
  */
 import { ref, computed, type Ref, type ComputedRef } from 'vue';
-import { colToLabel, writeClipboardText } from '../core/utils';
+import { t } from '../core/constants';
+import { colToLabel, writeClipboardText, parseClipboardRows, serializeClipboardRows } from '../core/utils';
 import { clearEvalCache, parseFormulaRefs, shiftFormulaRefs } from '../core/formula';
 import type { CoreState } from './core-state';
 import type { UndoStylesState } from './undo-styles';
@@ -66,10 +67,10 @@ export interface BordersMergeState {
   /** 复制选区与源选区相交的数据验证规则（相对源选区左上角归一化，便于粘贴平移） */
   captureDataValidations: (cS: number, cE: number, rS: number, rE: number) => void;
   setCellWithStyle: (c: number, r: number, val: string, styleId: number | null) => void;
-  copyToClipboard: () => void;
+  copyToClipboard: () => Promise<boolean>;
   copyRowCol: () => void;
-  pasteFromClipboard: () => Promise<void>;
-  cutSelected: () => void;
+  pasteFromClipboard: (data?: DataTransfer | null) => Promise<void>;
+  cutSelected: () => Promise<void>;
   clearSelected: () => void;
 
   // 求和
@@ -111,15 +112,13 @@ export function createBordersMerge(
     // 如果目标 cell 在 merge 内部，重定向到 merge anchor
     const m = s.findMerge(col, row);
     const targetKey = m ? m.anchor : s.cellKey(col, row);
-    const cell = s.cells[targetKey];
-    if (!cell) {
-      if (!borderSide) return;
-      s.cells[targetKey] = { value: '' };
-    }
-    _setCellBorderSidePool(s.cells[targetKey]!, side, borderSide, s.styles, {
+    if (!s.cells[targetKey] && !borderSide) return;
+    const cell = { ...(s.cells[targetKey] ?? { value: '' }) };
+    _setCellBorderSidePool(cell, side, borderSide, s.styles, {
       get: (id) => s.resolveBorder(id),
       getId: (b) => s.registerBorder(b),
     }, s.registerStyle);
+    s.cells[targetKey] = cell;
   }
 
   function applyBorderToCell(col: number, row: number, border: BorderStyle) {
@@ -474,7 +473,6 @@ export function createBordersMerge(
   }
 
   // ============ 剪贴板 ============
-  let copySourceRange: SelectionRange | null = null;
   let copySourceStyles: number[][] = [];
   /** 复制时携带的数据验证规则：ranges 已裁剪到源选区内（绝对坐标） */
   let copySourceValidations: DataValidationRule[] = [];
@@ -525,73 +523,69 @@ export function createBordersMerge(
     s.formulaDeps.markDirty(k);
   }
 
-  function copyToClipboard() {
+  async function copyToClipboard() {
     const sel = s.selection.value;
-    if (!sel) return;
-    copySourceRange = { ...sel };
-    captureStyles(sel.startCol, sel.endCol, sel.startRow, sel.endRow);
-    captureDataValidations(sel.startCol, sel.endCol, sel.startRow, sel.endRow);
-    const ls: string[] = [];
+    if (!sel) return false;
+    const rows: string[][] = [];
     for (let r = sel.startRow; r <= sel.endRow; r++) {
       const row: string[] = [];
       for (let c = sel.startCol; c <= sel.endCol; c++) row.push(s.getCellRaw(c, r));
-      ls.push(row.join('\t'));
+      rows.push(row);
     }
-    writeClipboardText(ls.join('\n'));
+    const range = { ...sel };
+    captureStyles(sel.startCol, sel.endCol, sel.startRow, sel.endRow);
+    captureDataValidations(sel.startCol, sel.endCol, sel.startRow, sel.endRow);
+    const token = 'spreader-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+    const snapshot = { token, range, rows, styles: copySourceStyles,
+      pool: [...s.styles], borders: [...s.borders], validations: copySourceValidations };
+    const escape = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const html = '<table id="' + token + '">' + rows.map(row =>
+      '<tr>' + row.map(v => '<td>' + escape(v) + '</td>').join('') + '</tr>').join('') + '</table>';
+    if (!await writeClipboardText(serializeClipboardRows(rows), html)) {
+      if (typeof window !== 'undefined') window.alert(t(s.locale.value, 'clipboardWriteFailed'));
+      return false;
+    }
+    copied = snapshot;
+    return true;
   }
 
-  function copyRowCol() {
-    const sel = s.selection.value;
-    if (!sel) return;
-    if (sel.startCol === 0 && sel.endCol === s.colCount - 1) {
-      copySourceRange = { ...sel };
-      captureStyles(0, s.colCount - 1, sel.startRow, sel.endRow);
-      captureDataValidations(0, s.colCount - 1, sel.startRow, sel.endRow);
-      const ls: string[] = [];
-      for (let r = sel.startRow; r <= sel.endRow; r++) {
-        const row: string[] = [];
-        for (let c = 0; c < s.colCount; c++) row.push(s.getCellRaw(c, r));
-        ls.push(row.join('\t'));
-      }
-      writeClipboardText(ls.join('\n'));
-    } else if (sel.startRow === 0 && sel.endRow === s.rowCount - 1) {
-      copySourceRange = { ...sel };
-      captureStyles(sel.startCol, sel.endCol, 0, s.rowCount - 1);
-      captureDataValidations(sel.startCol, sel.endCol, 0, s.rowCount - 1);
-      const ls: string[] = [];
-      for (let r = 0; r < s.rowCount; r++) {
-        const row: string[] = [];
-        for (let c = sel.startCol; c <= sel.endCol; c++) row.push(s.getCellRaw(c, r));
-        ls.push(row.join('\t'));
-      }
-      writeClipboardText(ls.join('\n'));
-    }
-  }
+  type CopySnapshot = {
+    token: string; range: SelectionRange; rows: string[][]; styles: number[][];
+    pool: typeof s.styles; borders: typeof s.borders; validations: DataValidationRule[];
+  };
+  let copied: CopySnapshot | undefined;
 
-  async function pasteFromClipboard() {
+  async function pasteFromClipboard(data?: DataTransfer | null) {
     if (!s.editable.value) return;
-    let txt: string;
+    const epoch = s.sheetEpoch;
+    const ac = { ...s.activeCell.value };
+    let text = '', html = '';
     try {
-      txt = await navigator.clipboard.readText();
+      if (data) {
+        if (!Array.from(data.types).includes('text/plain')) return;
+        text = data.getData('text/plain');
+        html = data.getData('text/html');
+      } else if (navigator.clipboard.read) {
+        const items = await navigator.clipboard.read();
+        const item = items.find(i => i.types.includes('text/plain'));
+        if (!item) return;
+        text = await (await item.getType('text/plain')).text();
+        if (item.types.includes('text/html')) html = await (await item.getType('text/html')).text();
+      } else text = await navigator.clipboard.readText();
     } catch {
       return;
     }
-    if (!s.editable.value || (!txt && txt !== '')) return;
-    const lines = txt.split(/\r?\n/);
-    const ac = s.activeCell.value;
-    const src = copySourceRange;
-    const hasSrcStyles = src && copySourceStyles.length > 0;
-    // 先按粘贴目标右下角扩展逻辑范围，避免被固定边界截断
-    const cols = lines.map((l) => l.split('\t').length);
-    const maxCols = cols.length ? Math.max(...cols) : 0;
-    const targetCol = ac.col + maxCols - 1;
-    const targetRow = ac.row + lines.length - 1;
-    if (targetCol >= 0 && targetRow >= 0) s.ensureCapacity(targetCol, targetRow);
+    if (!s.editable.value || epoch !== s.sheetEpoch) return;
+    const source = copied && html.includes('id="' + copied.token + '"') ? copied : undefined;
+    const src = source?.range;
+    const rows = source?.rows ?? parseClipboardRows(text);
+    const maxCols = rows.reduce((n, row) => Math.max(n, row.length), 0);
+    const targetCol = ac.col + maxCols - 1, targetRow = ac.row + rows.length - 1;
 
     // ---- 1. 先整体解析出待写入内容（不落盘），供数据验证做原子校验 ----
     const jobs: { c: number; r: number; val: string; styleId: number | null }[] = [];
-    for (let r = 0; r < lines.length; r++) {
-      const cs = lines[r]!.split('\t');
+    for (let r = 0; r < rows.length; r++) {
+      const cs = rows[r]!;
       for (let c = 0; c < cs.length; c++) {
         const tc = ac.col + c;
         const tr = ac.row + r;
@@ -601,12 +595,10 @@ export function createBordersMerge(
             val,
             tc - (src.startCol + c),
             tr - (src.startRow + r),
-            s.colCount, s.rowCount, colToLabel,
+            Math.max(s.colCount, targetCol + 1), Math.max(s.rowCount, targetRow + 1), colToLabel,
           );
         }
-        const srcStyle = (hasSrcStyles && r < copySourceStyles.length && c < (copySourceStyles[r]?.length ?? 0))
-          ? (copySourceStyles[r]![c] ?? null)
-          : null;
+        const srcStyle = source?.styles[r]?.[c] ?? null;
         jobs.push({ c: tc, r: tr, val, styleId: srcStyle });
       }
     }
@@ -616,15 +608,24 @@ export function createBordersMerge(
     const vRes = s.validateCells(jobs.map((j) => ({ col: j.c, row: j.r, value: j.val })));
     if (!vRes.valid) {
       const action = await s.confirmInvalidValue(vRes, ac.col, ac.row);
-      if (action !== 'continue' || !s.editable.value) return;
+      if (action !== 'continue' || vRes.severity === 'stop' || !s.editable.value || epoch !== s.sheetEpoch) return;
     }
 
     // ---- 3. 落盘：单元格值 + 样式 +（内部复制时）数据验证规则 ----
+    us.saveUndo();
+    s.ensureCapacity(targetCol, targetRow);
     for (const j of jobs) {
-      if (j.styleId !== null) setCellWithStyle(j.c, j.r, j.val, j.styleId);
+      if (source && j.styleId !== null) {
+        const style = { ...source.pool[j.styleId] };
+        const border = style.borderId && source.borders[style.borderId];
+        if (border) style.borderId = s.registerBorder(border);
+        setCellWithStyle(j.c, j.r, j.val, s.registerStyle(style));
+      }
       else s.setCellValue(j.c, j.r, j.val);
     }
-    if (src && copySourceValidations.length > 0) {
+    s.invalidateConditionalFormatCache?.();
+    s.invalidateDataValidationCache?.();
+    if (src && source && source.validations.length > 0) {
       // 完整单元格粘贴：按目标位置平移后覆盖目标区域的验证规则
       const dCol = ac.col - src.startCol;
       const dRow = ac.row - src.startRow;
@@ -632,9 +633,9 @@ export function createBordersMerge(
         startCol: ac.col,
         endCol: ac.col + maxCols - 1,
         startRow: ac.row,
-        endRow: ac.row + lines.length - 1,
+        endRow: ac.row + rows.length - 1,
       };
-      const moved = copySourceValidations.map((rule) => ({
+      const moved = source.validations.map((rule) => ({
         ...rule,
         ranges: rule.ranges.map((rg) => translateDvRange(rg, dCol, dRow)),
       }));
@@ -644,15 +645,14 @@ export function createBordersMerge(
     }
   }
 
-  function cutSelected() {
-    if (!s.editable.value) return;
+  async function cutSelected() {
+    const sel = s.selection.value;
+    if (!s.editable.value || !sel) return;
+    const epoch = s.sheetEpoch, revision = s.cellRevision.value;
+    if (!await copyToClipboard() || !s.editable.value || s.sheetEpoch !== epoch || s.cellRevision.value !== revision) return;
     us.saveUndo();
-    copyToClipboard();
-    if (s.selection.value) {
-      const sel = s.selection.value;
-      s.clearCellsInRange(sel.startCol, sel.endCol, sel.startRow, sel.endRow);
-      s.scheduleRender?.();
-    }
+    s.clearCellsInRange(sel.startCol, sel.endCol, sel.startRow, sel.endRow);
+    s.scheduleRender?.();
   }
 
   function clearSelected() {
@@ -810,7 +810,7 @@ export function createBordersMerge(
     captureDataValidations,
     setCellWithStyle,
     copyToClipboard,
-    copyRowCol,
+    copyRowCol: copyToClipboard,
     pasteFromClipboard,
     cutSelected,
     clearSelected,

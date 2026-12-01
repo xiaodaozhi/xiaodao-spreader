@@ -111,6 +111,7 @@ Navigate to `http://localhost:5173` to see the demo application.
 <script setup lang="ts">
 import { ref } from 'vue';
 import Spreader from 'xiaodao-spreader';
+import 'xiaodao-spreader/style.css';
 import type { SheetModelData } from 'xiaodao-spreader';
 
 const myData = ref<SheetModelData[]>([
@@ -170,6 +171,7 @@ Pass the `editable` prop to switch the component into a read-only view (default 
 <script setup lang="ts">
 import { ref } from 'vue';
 import Spreader from 'xiaodao-spreader';
+import 'xiaodao-spreader/style.css';
 import type { SheetModelData } from 'xiaodao-spreader';
 
 const myData = ref<SheetModelData[]>([]);
@@ -817,6 +819,7 @@ pnpm build:demo
 |------|-------------|
 | `dist/xiaodao-spreader.es.js` | ES module (for bundlers) |
 | `dist/xiaodao-spreader.umd.js` | UMD bundle (for direct `<script>` usage) |
+| `dist/xiaodao-spreader.cjs` | CommonJS entry for Node and bundlers |
 | `dist/style.css` | Extracted stylesheet |
 | `dist/types/` | TypeScript declaration files |
 

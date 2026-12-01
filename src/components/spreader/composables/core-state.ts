@@ -113,6 +113,9 @@ export interface CoreState {
   borders: BorderStyle[];
   merges: Record<string, SelectionRange>;
   formulaDeps: FormulaDeps;
+  cellRevision: Ref<number>;
+  changedCellKeys: Set<string>;
+  sheetEpoch: number;
   selection: Ref<SelectionRange | null>;
   activeCell: Ref<CellCoord>;
   editingCell: Ref<CellCoord | null>;
@@ -194,10 +197,10 @@ export interface CoreState {
   /** 逻辑列宽（折叠列返回 0，供布局/命中测试使用） */
   getColWidth: (c: number) => number;
   /** outline 引擎注入：行列增删后的结构调整（由 sheets-ops 调用） */
-  adjustOutlinesForInsertRows: (index: number, count: number) => void;
-  adjustOutlinesForDeleteRows: (index: number, count: number) => void;
-  adjustOutlinesForInsertCols: (index: number, count: number) => void;
-  adjustOutlinesForDeleteCols: (index: number, count: number) => void;
+  adjustOutlinesForInsertRows: (index: number, count: number, silent?: boolean) => void;
+  adjustOutlinesForDeleteRows: (index: number, count: number, silent?: boolean) => void;
+  adjustOutlinesForInsertCols: (index: number, count: number, silent?: boolean) => void;
+  adjustOutlinesForDeleteCols: (index: number, count: number, silent?: boolean) => void;
   /** 设置当前工作表的分组集合（加载/撤销恢复等受控场景；同时重算层级） */
   syncOutlines: (rowOutlines: DimensionOutline[] | undefined, columnOutlines: DimensionOutline[] | undefined) => void;
   /** 基于真实行高/列宽计算冻结区域尺寸 */
@@ -434,7 +437,43 @@ export function createCoreState(
   const EXTEND_ROW_STEP = 32;
 
   // ============ 核心数据 ============
-  const cells = reactive<Record<string, CellData>>({});
+  const cellRevision = ref(0);
+  const changedCellKeys = new Set<string>();
+  const formulaResults = new Map<string, ComputedRef<string>>();
+  const columnsByRow = reactive(new Map<number, Set<number>>());
+  function recordChange(key: string, added: boolean, removed: boolean) {
+    const [col, row] = key.split(',').map(Number) as [number, number];
+    if (added) {
+      if (!columnsByRow.has(row)) columnsByRow.set(row, new Set());
+      columnsByRow.get(row)!.add(col);
+    } else if (removed) {
+      const columns = columnsByRow.get(row);
+      columns?.delete(col);
+      if (!columns?.size) columnsByRow.delete(row);
+    }
+    changedCellKeys.add(key);
+    cellRevision.value++;
+  }
+  const cells = new Proxy(reactive<Record<string, CellData>>({}), {
+    set(target, key, value) {
+      const added = !Object.prototype.hasOwnProperty.call(target, key);
+      const ok = Reflect.set(target, key, value);
+      if (ok && typeof key === 'string') {
+        if (!value.value.startsWith('=')) formulaResults.delete(key);
+        recordChange(key, added, false);
+      }
+      return ok;
+    },
+    deleteProperty(target, key) {
+      const existed = Object.prototype.hasOwnProperty.call(target, key);
+      const ok = Reflect.deleteProperty(target, key);
+      if (ok && existed && typeof key === 'string') {
+        formulaResults.delete(key);
+        recordChange(key, false, true);
+      }
+      return ok;
+    },
+  });
   // 样式池：styles[0] 始终为默认空样式，reactive 保证渲染时 Vue 能跟踪属性访问
   const styles = reactive<CellStyle[]>([{}]);
   // 边框池：borders[0] 始终为默认空边框，reactive 保证渲染时 Vue 能跟踪属性访问
@@ -726,43 +765,37 @@ export function createCoreState(
   const viewSizeProxy = { w: 800, h: 600 };
   let clampScrollFn: (sx: number | null, sy: number | null) => void = () => {};
 
-  const rowsWithData = computed<Set<number>>(() => {
-    const set = new Set<number>();
-    for (const key in cells) {
-      const commaIdx = key.indexOf(',');
-      if (commaIdx < 0) continue;
-      const r = parseInt(key.substring(commaIdx + 1), 10);
-      const cell = cells[key];
-      if (cell && (cell.value !== '' || cell.styleId !== undefined)) set.add(r);
-    }
-    for (let r = 0; r < rowHeights.value.length; r++) {
-      if (rowHeights.value[r] !== undefined) set.add(r);
-    }
-    for (const key in merges) {
-      const commaIdx = key.indexOf(',');
-      if (commaIdx < 0) continue;
-      const r = parseInt(key.substring(commaIdx + 1), 10);
-      set.add(r);
-    }
-    return set;
-  });
-
+  const heightCache = new Map<number, ComputedRef<number>>();
   function getRowHeight(r: number): number {
+    if (!columnsByRow.has(r)) {
+      if (isRowHidden(r)) return 0;
+      return rowHeights.value[r] || AUTO_ROW_BASE;
+    }
+    let height = heightCache.get(r);
+    if (!height) {
+      height = computed(() => measureRowHeight(r));
+      heightCache.set(r, height);
+    }
+    return height.value;
+  }
+
+  function measureRowHeight(r: number): number {
     // 被筛选隐藏或分组折叠隐藏的行：视觉高度为 0（原始 rowHeight 不变，恢复后高度复原）
     if (isRowHidden(r)) return 0;
     const h = rowHeights.value[r];
     if (h !== undefined && h !== null && h > 0) return h;
-    if (!rowsWithData.value.has(r)) return AUTO_ROW_BASE;
+    const columns = columnsByRow.get(r);
+    if (!columns?.size) return AUTO_ROW_BASE;
     let maxFs = DEFAULT_FONT_SIZE;
     let maxAsc: number;
     let maxDesc: number;
     let maxLines: number = 1;
-    const ctx = fontMetricsCanvas ? fontMetricsCanvas.getContext('2d') : null;
     // 先用默认字号的统一度量做初值，避免该行全部无内容时度量为 0
     const defMetrics = measureFontMetrics(DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, 'normal', 'normal');
+    const ctx = fontMetricsCanvas?.getContext('2d');
     maxAsc = defMetrics.ascent;
     maxDesc = defMetrics.descent;
-    for (let c = 0; c < dims.colCount; c++) {
+    for (const c of columns) {
       const fs = cellFontSize(c, r);
       const st = resolveStyleFn(cells[cellKeyFn(c, r)]);
       const ffa = typeof st?.fontFamily === 'string' && st.fontFamily ? st.fontFamily : DEFAULT_FONT_FAMILY;
@@ -1039,25 +1072,25 @@ export function createCoreState(
     setOutlineCollapsed(id, !o.collapsed);
   }
 
-  function adjustOutlinesForInsertRows(index: number, count: number) {
+  function adjustOutlinesForInsertRows(index: number, count: number, silent = false) {
     if (!rowOutlines.value.length) return;
     rowOutlines.value = recomputeOutlineLevels(addOutlineForInsert(rowOutlines.value, index, count));
-    afterOutlineChange();
+    afterOutlineChange(silent);
   }
-  function adjustOutlinesForDeleteRows(index: number, count: number) {
+  function adjustOutlinesForDeleteRows(index: number, count: number, silent = false) {
     if (!rowOutlines.value.length) return;
     rowOutlines.value = recomputeOutlineLevels(addOutlineForDelete(rowOutlines.value, index, count));
-    afterOutlineChange();
+    afterOutlineChange(silent);
   }
-  function adjustOutlinesForInsertCols(index: number, count: number) {
+  function adjustOutlinesForInsertCols(index: number, count: number, silent = false) {
     if (!columnOutlines.value.length) return;
     columnOutlines.value = recomputeOutlineLevels(addOutlineForInsert(columnOutlines.value, index, count));
-    afterOutlineChange();
+    afterOutlineChange(silent);
   }
-  function adjustOutlinesForDeleteCols(index: number, count: number) {
+  function adjustOutlinesForDeleteCols(index: number, count: number, silent = false) {
     if (!columnOutlines.value.length) return;
     columnOutlines.value = recomputeOutlineLevels(addOutlineForDelete(columnOutlines.value, index, count));
-    afterOutlineChange();
+    afterOutlineChange(silent);
   }
 
   function syncOutlines(rows: DimensionOutline[] | undefined, columns: DimensionOutline[] | undefined) {
@@ -1425,8 +1458,18 @@ export function createCoreState(
   }
 
   function getCellValue(c: number, r: number) {
-    clearEvalCache();
-    return computeCellValue(c, r, cells, dims.colCount, dims.rowCount);
+    const key = cellKey(c, r);
+    const raw = cells[key]?.value ?? '';
+    if (!raw.startsWith('=')) return raw;
+    let result = formulaResults.get(key);
+    if (!result) {
+      result = computed(() => {
+        clearEvalCache();
+        return computeCellValue(c, r, cells, dims.colCount, dims.rowCount);
+      });
+      formulaResults.set(key, result);
+    }
+    return result.value;
   }
 
   function setCellValue(c: number, r: number, v: string | null | undefined) {
@@ -1444,8 +1487,8 @@ export function createCoreState(
     if (v === '' || v == null) {
       formulaDeps.clear(k);
       const styleId = cells[k]?.styleId;
-      if (styleId !== undefined && styleId > 0) {
-        cells[k] = { value: '', styleId };
+      if (prevNoteId || (styleId !== undefined && styleId > 0)) {
+        cells[k] = { value: '', styleId, noteId: prevNoteId };
       } else {
         delCell(k);
       }
@@ -1964,11 +2007,12 @@ export function createCoreState(
     const col = cur.col;
     const row = cur.row;
     const value = editValue.value;
+    const epoch = state.sheetEpoch;
     const res = validateCell(row, col, value);
     if (!res.valid) {
       const action = await resolveValidationAlert(res, col, row);
       // 'retry' / 'cancel' 均不写入；保持编辑态，由调用方把焦点交还编辑器
-      if (action !== 'continue') return false;
+      if (action !== 'continue' || !editable.value || state.sheetEpoch !== epoch || editingCell.value !== cur) return false;
     }
     saveUndoFn();
     setCellValue(col, row, value);
@@ -2013,6 +2057,16 @@ export function createCoreState(
     newC = Math.max(0, Math.min(dims.colCount - 1, newC));
     newR = Math.max(0, Math.min(dims.rowCount - 1, newR));
 
+    while (dR && isRowHidden(newR)) {
+      newR += Math.sign(dR);
+      if (newR < 0) return;
+      if (newR >= dims.rowCount) ensureCapacity(newC, newR);
+    }
+    while (dC && isColumnCollapsed(newC)) {
+      newC += Math.sign(dC);
+      if (newC < 0) return;
+      if (newC >= dims.colCount) ensureCapacity(newC, newR);
+    }
     selectCell(newC, newR);
   }
 
@@ -2070,16 +2124,8 @@ export function createCoreState(
   }
 
   function getFrozenMetrics() {
-    let frozenColumnsWidth = 0;
-    let frozenRowsHeight = 0;
-    if (freeze.cols > 0) {
-      const cw = colWidths.value;
-      const n = Math.min(freeze.cols, cw.length);
-      for (let c = 0; c < n; c++) frozenColumnsWidth += cw[c]!;
-    }
-    if (freeze.rows > 0) {
-      for (let r = 0; r < freeze.rows; r++) frozenRowsHeight += getRowHeightFn(r);
-    }
+    const frozenColumnsWidth = colPositions.value[freeze.cols] ?? 0;
+    const frozenRowsHeight = rowPositions.value[freeze.rows] ?? 0;
     return { frozenRowsHeight, frozenColumnsWidth };
   }
 
@@ -2247,9 +2293,10 @@ export function createCoreState(
     });
     const vRes = validateCells(entries);
     if (!vRes.valid) {
+      const epoch = state.sheetEpoch;
       void (async () => {
         const action = await resolveValidationAlert(vRes, targetRange.startCol, targetRange.startRow);
-        if (action !== 'continue') return;
+        if (action !== 'continue' || !editable.value || state.sheetEpoch !== epoch) return;
         writeAutoFillPlan(sourceRange, targetRange, direction);
       })();
       return;
@@ -2363,7 +2410,7 @@ export function createCoreState(
     styles,
     borders,
     merges,
-    formulaDeps,
+    formulaDeps, cellRevision, changedCellKeys, sheetEpoch: 0,
     selection,
     activeCell,
     editingCell,

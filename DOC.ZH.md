@@ -261,7 +261,7 @@ interface ThemeColors { /* 完整列表见第 10 节 */ }
 
 ### 4.4 v-model 数据同步
 
-`emitModelData()` 将全部 sheet 序列化为 `SheetModelData[]`（单元格携带 `styleId` 引用 + `styles` 池数组），通过 `modelData.value = out` 触发双向绑定。使用 `lastEmittedData` 字符串比对去重，避免循环更新。
+`emitModelData()` 根据变化的单元格和工作表元数据组装 `SheetModelData[]`，未修改的工作表沿用上次导出的结果。父组件通过 `v-model:data` 回传同一数组时，组件按数组引用识别自己的输出。
 
 ---
 
@@ -572,7 +572,7 @@ CSS 变量（`--sp-*`）与组件运行时配色**分离**：
 
 4. **命中测试**：`hitTestCol`/`hitTestRow` 使用二分查找实现（O(log n)），依赖 `colPositions` 计算属性更新。
 
-5. **v-model 防抖**：`lastEmittedData` 字符串比对避免循环更新，单元格变更通过 `watch` 在 `nextTick` 批量 emit。
+5. **批量更新 v-model**。同一轮更新中的单元格修改合并回写。如果所有工作表的导出结果都与上次相同，就跳过这次回写。
 
 6. **TypeScript Strict**：全部函数参数与返回值均有类型标注。构建前自动执行 `vue-tsc --noEmit`。
 

@@ -3,12 +3,12 @@
  * 提供工作表新建 / 复制 / 删除 / 切换、插入删除行列时的合并与引用平移、
  * 行高列宽调整、v-model 数据 emit 与模型重导入回灌等能力。
  */
-import { ref, reactive, computed, watch, nextTick, type Ref, type ComputedRef } from 'vue';
+import { ref, reactive, computed, watch, nextTick, toRaw, shallowRef, type Ref, type ComputedRef } from 'vue';
 import { DEFAULT_COL_WIDTH, lightTheme, darkTheme } from '../core/constants';
 import type { ThemeColors, SheetState, SheetModelData, CellData, SelectionRange, SheetFilter, DataValidationRule } from '../core/types';
 import { resolveSize } from '../core/utils';
 import { buildOuterStyle } from '../core/theme';
-import { clearEvalCache } from '../core/formula';
+import { adjustFormulaReferences, clearEvalCache } from '../core/formula';
 import { adjustDvRangeForDelete, adjustDvRangeForInsert } from '../core/data-validation';
 import { loadNotes } from '../core/notes';
 import { parseSortKeyByDisplay, buildSortedRowOrder, looksLikeHeader, type SortOrder, type SortKey } from '../core/sort-core';
@@ -248,6 +248,8 @@ export interface SheetsOpsState {
 
   // v-model emit
   emitModelData: () => void;
+  recordSheetChanges: (sheet: SheetState, keys: Iterable<string>) => void;
+  isOwnModel: (data: SheetModelData[]) => boolean;
   scheduleOptEmit: () => void;
 
   // 主题 & CSS
@@ -281,9 +283,18 @@ export function createSheetsOps(
   us: UndoStylesState,
   rawModelData: Ref<SheetModelData[]>,
   _applySizeCallback?: () => void,
-  lastEmittedDataRef?: { value: string },
+  _lastEmittedDataRef?: { value: string },
 ): SheetsOpsState {
   // ============ 行/列插入/删除 ============
+  function updateFormulaReferences(axis: 'row' | 'col', start: number, count: number, insert: boolean) {
+    for (const [key, cell] of Object.entries(s.cells)) {
+      if (!cell.value.startsWith('=')) continue;
+      const value = adjustFormulaReferences(cell.value, axis, start, count, insert);
+      if (value !== cell.value) s.cells[key] = { ...cell, value };
+    }
+    s.formulaDeps.rebuild(s.cells, s.colCount, s.rowCount);
+  }
+
   function deleteRows(rS: number, rE: number) {
     if (!s.editable.value) return;
     const dr = rE - rS + 1;
@@ -310,10 +321,8 @@ export function createSheetsOps(
     // 删除范围内的单元格
     for (const k of keysToDelete) Reflect.deleteProperty(s.cells, k);
     // 移动范围内的单元格到新位置
-    for (const sh of shifts) {
-      Reflect.deleteProperty(s.cells, sh.oldKey);
-      s.cells[sh.newKey] = sh.cell;
-    }
+    for (const sh of shifts) Reflect.deleteProperty(s.cells, sh.oldKey);
+    for (const sh of shifts) s.cells[sh.newKey] = sh.cell;
 
     // 清理可能残留的孤儿批注（被删行的 noteId 不再被任何 cell 引用）
     s.gcNotes?.();
@@ -332,13 +341,14 @@ export function createSheetsOps(
     s.freeze.rows = Math.max(0, Math.min(s.freeze.rows, s.rowCount));
     s.freeze.cols = Math.max(0, Math.min(s.freeze.cols, s.colCount));
     // 筛选范围跟随删除行收缩
-    s.setFilter(adjustFilterRows(s.getFilter(), rS, rE, false));
+    updateFormulaReferences('row', rS, dr, false);
     // 条件格式范围跟随删除行收缩
     adjustCFRangesForDeleteRows(s, rS, rE);
     // 数据验证范围跟随删除行收缩
     adjustDVRangesForDelete(s, 'row', rS, dr);
     // 行分组跟随删除行收缩（空组自动移除）
-    s.adjustOutlinesForDeleteRows(rS, dr);
+    s.adjustOutlinesForDeleteRows(rS, dr, true);
+    s.setFilter(adjustFilterRows(s.getFilter(), rS, rE, false));
   }
 
   function insertRows(rS: number, rE: number) {
@@ -353,8 +363,8 @@ export function createSheetsOps(
     const origRowCount = s.rowCount; // 扩展后的实际行数
     const rebuiltMerges = adjustMergesForInsertRows(rS, rE);
 
-    // 稀疏迭代：收集需要下移的单元格，按旧行号降序排列
-    type CellShift = { oldKey: string; newKey: string; cell: CellData; oldRow: number };
+    // 先移除所有旧键，再写入新坐标，避免相邻单元格互相覆盖。
+    type CellShift = { oldKey: string; newKey: string; cell: CellData };
     const shifts: CellShift[] = [];
     for (const key in s.cells) {
       const commaIdx = key.indexOf(',');
@@ -362,29 +372,18 @@ export function createSheetsOps(
       const c = parseInt(key.substring(0, commaIdx), 10);
       const r = parseInt(key.substring(commaIdx + 1), 10);
       if (r >= rS) {
-        shifts.push({ oldKey: key, newKey: s.cellKey(c, r + n), cell: s.cells[key]!, oldRow: r });
+        shifts.push({ oldKey: key, newKey: s.cellKey(c, r + n), cell: s.cells[key]! });
       }
     }
-    shifts.sort((a, b) => b.oldRow - a.oldRow);
-    for (const sh of shifts) {
-      Reflect.deleteProperty(s.cells, sh.oldKey);
-      s.cells[sh.newKey] = sh.cell;
-    }
-
-    // 清空插入位置的新行
-    for (const key in s.cells) {
-      const commaIdx = key.indexOf(',');
-      if (commaIdx < 0) continue;
-      const r = parseInt(key.substring(commaIdx + 1), 10);
-      if (r >= rS && r <= rE) Reflect.deleteProperty(s.cells, key);
-    }
+    for (const sh of shifts) Reflect.deleteProperty(s.cells, sh.oldKey);
+    for (const sh of shifts) s.cells[sh.newKey] = sh.cell;
 
     // 重建 rowHeights：上半部不变，中间插入空行，下半部下移
     const rH = s.rowHeights.value;
     const newRH: (number | undefined)[] = new Array(origRowCount);
     for (let r = 0; r < rS; r++) newRH[r] = rH[r];
     for (let r = rS; r <= rE; r++) newRH[r] = undefined;
-    for (let r = rS; r < origRowCount; r++) newRH[r + n] = rH[r];
+    for (let r = rS; r + n < origRowCount; r++) newRH[r + n] = rH[r];
     s.rowHeights.value = newRH;
 
     applyAdjustedMerges(rebuiltMerges);
@@ -392,13 +391,14 @@ export function createSheetsOps(
     s.freeze.rows = Math.max(0, Math.min(s.freeze.rows, s.rowCount));
     s.freeze.cols = Math.max(0, Math.min(s.freeze.cols, s.colCount));
     // 筛选范围跟随插入行扩展（新行按条件自动判定可见性）
-    s.setFilter(adjustFilterRows(s.getFilter(), rS, rE, true));
+    updateFormulaReferences('row', rS, n, true);
     // 条件格式范围跟随插入行扩展
     adjustCFRangesForInsertRows(s, rS, rE);
     // 数据验证范围跟随插入行扩展（插入点在范围内部时自动继承验证）
     adjustDVRangesForInsert(s, 'row', rS, n);
     // 行分组跟随插入行调整（插入点落在组内则扩展该组）
-    s.adjustOutlinesForInsertRows(rS, n);
+    s.adjustOutlinesForInsertRows(rS, n, true);
+    s.setFilter(adjustFilterRows(s.getFilter(), rS, rE, true));
   }
 
   function insertCols(cS: number, cE: number) {
@@ -413,8 +413,8 @@ export function createSheetsOps(
     const origColCount = s.colCount; // 扩展后的实际列数
     const rebuiltMerges = adjustMergesForInsertCols(cS, cE);
 
-    // 稀疏迭代：收集需要右移的单元格，按旧列号降序排列
-    type CellShift = { oldKey: string; newKey: string; cell: CellData; oldCol: number };
+    // 先移除所有旧键，再写入新坐标，避免相邻单元格互相覆盖。
+    type CellShift = { oldKey: string; newKey: string; cell: CellData };
     const shifts: CellShift[] = [];
     for (const key in s.cells) {
       const commaIdx = key.indexOf(',');
@@ -422,29 +422,18 @@ export function createSheetsOps(
       const c = parseInt(key.substring(0, commaIdx), 10);
       const r = parseInt(key.substring(commaIdx + 1), 10);
       if (c >= cS) {
-        shifts.push({ oldKey: key, newKey: s.cellKey(c + n, r), cell: s.cells[key]!, oldCol: c });
+        shifts.push({ oldKey: key, newKey: s.cellKey(c + n, r), cell: s.cells[key]! });
       }
     }
-    shifts.sort((a, b) => b.oldCol - a.oldCol);
-    for (const sh of shifts) {
-      Reflect.deleteProperty(s.cells, sh.oldKey);
-      s.cells[sh.newKey] = sh.cell;
-    }
-
-    // 清空插入位置的新列
-    for (const key in s.cells) {
-      const commaIdx = key.indexOf(',');
-      if (commaIdx < 0) continue;
-      const c = parseInt(key.substring(0, commaIdx), 10);
-      if (c >= cS && c <= cE) Reflect.deleteProperty(s.cells, key);
-    }
+    for (const sh of shifts) Reflect.deleteProperty(s.cells, sh.oldKey);
+    for (const sh of shifts) s.cells[sh.newKey] = sh.cell;
 
     // 重建 colWidths：左半部不变，中间插入默认列宽，右半部右移
     const cW = s.colWidths.value;
     const newCW: number[] = new Array(origColCount);
     for (let c = 0; c < cS; c++) newCW[c] = cW[c]!;
     for (let c = cS; c <= cE; c++) newCW[c] = DEFAULT_COL_WIDTH;
-    for (let c = cS; c < origColCount; c++) newCW[c + n] = cW[c]!;
+    for (let c = cS; c + n < origColCount; c++) newCW[c + n] = cW[c]!;
     s.colWidths.value = newCW;
 
     applyAdjustedMerges(rebuiltMerges);
@@ -452,13 +441,14 @@ export function createSheetsOps(
     s.freeze.rows = Math.max(0, Math.min(s.freeze.rows, s.rowCount));
     s.freeze.cols = Math.max(0, Math.min(s.freeze.cols, s.colCount));
     // 筛选范围与列筛选定义跟随插入列平移
-    s.setFilter(adjustFilterCols(s.getFilter(), cS, cE, true));
+    updateFormulaReferences('col', cS, n, true);
     // 条件格式范围跟随插入列扩展
     adjustCFRangesForInsertCols(s, cS, cE);
     // 数据验证范围跟随插入列扩展
     adjustDVRangesForInsert(s, 'col', cS, n);
     // 列分组跟随插入列调整（插入点落在组内则扩展该组）
-    s.adjustOutlinesForInsertCols(cS, n);
+    s.adjustOutlinesForInsertCols(cS, n, true);
+    s.setFilter(adjustFilterCols(s.getFilter(), cS, cE, true));
   }
 
   function deleteCols(cS: number, cE: number) {
@@ -486,10 +476,8 @@ export function createSheetsOps(
     // 删除范围内的单元格
     for (const k of keysToDelete) Reflect.deleteProperty(s.cells, k);
     // 移动范围外的单元格到新位置
-    for (const sh of shifts) {
-      Reflect.deleteProperty(s.cells, sh.oldKey);
-      s.cells[sh.newKey] = sh.cell;
-    }
+    for (const sh of shifts) Reflect.deleteProperty(s.cells, sh.oldKey);
+    for (const sh of shifts) s.cells[sh.newKey] = sh.cell;
 
     // 清理可能残留的孤儿批注（被删列的 noteId 不再被任何 cell 引用）
     s.gcNotes?.();
@@ -507,13 +495,14 @@ export function createSheetsOps(
     s.freeze.rows = Math.max(0, Math.min(s.freeze.rows, s.rowCount));
     s.freeze.cols = Math.max(0, Math.min(s.freeze.cols, s.colCount));
     // 筛选范围收缩、被删列的筛选定义丢弃
-    s.setFilter(adjustFilterCols(s.getFilter(), cS, cE, false));
+    updateFormulaReferences('col', cS, dc, false);
     // 条件格式范围跟随删除列收缩
     adjustCFRangesForDeleteCols(s, cS, cE);
     // 数据验证范围跟随删除列收缩
     adjustDVRangesForDelete(s, 'col', cS, dc);
     // 列分组跟随删除列收缩（空组自动移除）
-    s.adjustOutlinesForDeleteCols(cS, dc);
+    s.adjustOutlinesForDeleteCols(cS, dc, true);
+    s.setFilter(adjustFilterCols(s.getFilter(), cS, cE, false));
   }
 
   // 同时找到最后一个有数据的行和列
@@ -525,7 +514,7 @@ export function createSheetsOps(
         const c = parseInt(parts[0]!, 10);
         const r = parseInt(parts[1]!, 10);
         const cell = s.cells[key];
-        if (cell && (cell.value !== '' || cell.styleId !== undefined)) {
+        if (cell && (cell.value !== '' || cell.styleId !== undefined || cell.noteId !== undefined)) {
           if (c > lastCol) lastCol = c;
           if (r > lastRow) lastRow = r;
         }
@@ -698,8 +687,8 @@ export function createSheetsOps(
         const srcCell = src[c - sC];
         const val = srcCell ? srcCell.value : '';
         const destStyleId = s.cells[k]?.styleId; // 目标位置原有样式（保持不动）
-        if (val !== '' || destStyleId !== undefined) {
-          s.cells[k] = { value: val, styleId: destStyleId };
+        if (val !== '' || destStyleId !== undefined || srcCell?.noteId) {
+          s.cells[k] = { ...srcCell, value: val, styleId: destStyleId };
         } else {
           s.delCell(k);
         }
@@ -1025,36 +1014,35 @@ export function createSheetsOps(
   }
   const sheets = ref<SheetState[]>([mkSheet('Sheet1')]);
   const activeSheetIndex = ref(0);
+  s.getSheetCellsById = id => {
+    const index = sheets.value.findIndex(sheet => sheet.id === id || sheet.name === id);
+    return index === activeSheetIndex.value ? s.cells : sheets.value[index]?.cells ?? null;
+  };
+
+  const metadata = computed(() => ({
+    merges: { ...s.merges }, colWidths: [...s.colWidths.value], rowHeights: [...s.rowHeights.value],
+    styles: [...s.styles], borders: [...s.borders], colCount: s.colCount, rowCount: s.rowCount,
+    freeze: { ...s.freeze }, filter: cloneFilter(s.getFilter()),
+    conditionalFormats: [...s.conditionalFormats], dataValidations: [...s.dataValidations],
+    notes: Object.fromEntries(Object.entries(s.notes).map(([id, note]) => [id, { ...note }])),
+    rowOutlines: s.getRowOutlines(), columnOutlines: s.getColumnOutlines(),
+  }));
 
   function saveSheet() {
     const sh = sheets.value[activeSheetIndex.value];
     if (!sh) return;
-    sh.cells = { ...s.cells };
-    sh.merges = { ...s.merges };
-    sh.selection = s.selection.value ? { ...s.selection.value } : null;
-    sh.activeCell = { ...s.activeCell.value };
+    for (const key of s.changedCellKeys) {
+      const cell = s.cells[key];
+      if (cell) sh.cells[key] = cell;
+      else Reflect.deleteProperty(sh.cells, key);
+    }
+    recordSheetChanges(sh, s.changedCellKeys);
+    s.changedCellKeys.clear();
+    Object.assign(sh, metadata.value);
+    sh.selection = s.selection.value;
+    sh.activeCell = s.activeCell.value;
     sh.scrollX = s.scrollX.value;
     sh.scrollY = s.scrollY.value;
-    sh.colWidths = [...s.colWidths.value];
-    sh.rowHeights = [...s.rowHeights.value];
-    sh.styles = [...s.styles];
-    sh.borders = [...s.borders];
-    sh.colCount = s.colCount;
-    sh.rowCount = s.rowCount;
-    // 持久化冻结窗格：从 reactive s.freeze 拷贝当前值（不可直接引用 reactive 对象）
-    sh.freeze = { rows: s.freeze.rows, cols: s.freeze.cols };
-    // 持久化筛选状态（深拷贝，独立于运行时响应式对象）
-    sh.filter = cloneFilter(s.getFilter());
-    // 持久化条件格式规则
-    sh.conditionalFormats = [...s.conditionalFormats];
-    // 持久化数据验证规则
-    sh.dataValidations = [...s.dataValidations];
-    // 持久化批注池（浅拷贝键 + 深拷贝 note 对象，独立于运行时响应式对象）
-    const noteEntries = Object.entries(s.notes).map(([id, n]) => [id, { ...n }]);
-    sh.notes = Object.fromEntries(noteEntries);
-    // 持久化行列分组（结构 + 折叠状态）
-    sh.rowOutlines = s.getRowOutlines();
-    sh.columnOutlines = s.getColumnOutlines();
   }
 
   function loadSheet(i: number) {
@@ -1114,13 +1102,14 @@ export function createSheetsOps(
     s.invalidateDataValidationCache?.();
     // 恢复批注池（旧数据缺省视为无批注；深拷贝干净对象到响应式池）
     const loadedNotes = loadNotes(sh.notes);
-    Object.keys(s.notes).forEach((k) => {
-      (s.notes as Record<string, unknown>)[k] = undefined;
-    });
+    for (const key of Object.keys(s.notes)) Reflect.deleteProperty(s.notes, key);
     Object.assign(s.notes, loadedNotes);
     // 恢复行列分组（旧数据缺省视为无分组）
     s.syncOutlines(sh.rowOutlines, sh.columnOutlines);
     activeSheetIndex.value = i;
+    s.sheetEpoch++;
+    s.changedCellKeys.clear();
+    s.formulaDeps.rebuild(s.cells, s.colCount, s.rowCount);
   }
 
   function switchSheet(i: number) {
@@ -1216,80 +1205,109 @@ export function createSheetsOps(
   const sheetCount = computed(() => sheets.value.length);
 
   // ============ v-model emit ============
-  let lastEmittedData = '';
+  let lastOutput: SheetModelData[] | undefined;
+  const sheetOutputs = new WeakMap<SheetState, ComputedRef<SheetModelData>>();
   const modelData = rawModelData;
+
+  const cellOutputs = new WeakMap<SheetState, Ref<Record<string, CellData>>>();
+  function recordSheetChanges(sheet: SheetState, keys: Iterable<string>) {
+    us.markSheetCellsChanged?.(sheet, keys);
+    const cached = cellOutputs.get(sheet);
+    if (!cached) return;
+    let next: Record<string, CellData> | undefined;
+    for (const key of keys) {
+      next ??= { ...cached.value };
+      const cell = sheet.cells[key];
+      if (cell) next[key] = exportCell(cell);
+      else Reflect.deleteProperty(next, key);
+    }
+    if (next) cached.value = next;
+  }
+
+  function exportCell(cell: CellData): CellData {
+    const out: CellData = { value: cell.value };
+    if (cell.styleId) out.styleId = cell.styleId;
+    if (cell.noteId) out.noteId = cell.noteId;
+    return out;
+  }
+
+  function serializeSheet(sh: SheetState): SheetModelData {
+    let cells = cellOutputs.get(sh);
+    if (!cells) {
+      cells = shallowRef(Object.fromEntries(Object.entries(toRaw(sh.cells)).map(([key, cell]) => [key, exportCell(cell)])));
+      cellOutputs.set(sh, cells);
+    }
+    const smd: SheetModelData = { name: sh.name, cells: cells.value };
+    // 输出样式池（styles[0] 始终为默认空样式 {}）
+    if (sh.styles && sh.styles.length > 1) {
+      smd.styles = [...sh.styles];
+    }
+    if (sh.borders && sh.borders.length > 1) {
+      smd.borders = [...sh.borders];
+    }
+    if (sh.merges && Object.keys(sh.merges).length) {
+      smd.merges = { ...sh.merges };
+    }
+    const cw: Record<number, number> = {};
+    for (let i = 0; i < sh.colWidths.length; i++) {
+      if (sh.colWidths[i] !== 100) cw[i] = sh.colWidths[i]!;
+    }
+    if (Object.keys(cw).length) smd.colWidths = cw;
+    const rh: Record<number, number> = {};
+    for (let i = 0; i < sh.rowHeights.length; i++) {
+      const hv = sh.rowHeights[i];
+      if (hv !== undefined && hv !== null) rh[i] = hv;
+    }
+    if (Object.keys(rh).length) smd.rowHeights = rh;
+    // 输出冻结窗格：仅在非零时输出，保持旧数据兼容
+    if (sh.freeze.rows !== 0 || sh.freeze.cols !== 0) {
+      smd.freeze = { rows: sh.freeze.rows, cols: sh.freeze.cols };
+    }
+    // 输出筛选状态：仅在启用时输出，保持旧数据兼容
+    if (sh.filter) {
+      smd.filter = cloneFilter(sh.filter)!;
+    }
+    // 输出条件格式规则：仅在存在时输出，保持旧数据兼容
+    if (sh.conditionalFormats && sh.conditionalFormats.length) {
+      smd.conditionalFormats = sh.conditionalFormats.map((r)  => ({ ...r }));
+    }
+    // 输出数据验证规则：仅在存在时输出，保持旧数据兼容
+    if (sh.dataValidations && sh.dataValidations.length) {
+      smd.dataValidations = sh.dataValidations.map((r) => ({
+        ...r,
+        ranges: r.ranges.map((rg) => ({ ...rg })),
+      }));
+    }
+    // 输出批注池：仅在存在时输出，保持旧数据兼容
+    if (sh.notes && Object.keys(sh.notes).length) {
+      smd.notes = Object.fromEntries(
+        Object.entries(sh.notes).map(([id, n]) => [id, { ...n }]),
+      );
+    }
+    // 输出行列分组：仅在存在时输出，保持旧数据兼容
+    if (sh.rowOutlines && sh.rowOutlines.length) {
+      smd.rowOutlines = sh.rowOutlines.map((o) => ({ ...o }));
+    }
+    if (sh.columnOutlines && sh.columnOutlines.length) {
+      smd.columnOutlines = sh.columnOutlines.map((o) => ({ ...o }));
+    }
+    const { cells: outputCells, ...rest } = smd;
+    return { ...JSON.parse(JSON.stringify(rest)), cells: outputCells };
+  }
 
   function emitModelData() {
     saveSheet();
-    const out: SheetModelData[] = sheets.value.map((sh) => {
-      const cs: Record<string, { value: string; styleId?: number; noteId?: string }> = {};
-      for (const [k, v] of Object.entries(sh.cells)) {
-        cs[k] = { value: v.value };
-        if (v.styleId && v.styleId > 0) cs[k]!.styleId = v.styleId;
-        if (v.noteId) cs[k]!.noteId = v.noteId;
+    const out = sheets.value.map(sh => {
+      let cached = sheetOutputs.get(sh);
+      if (!cached) {
+        cached = computed(() => serializeSheet(sh));
+        sheetOutputs.set(sh, cached);
       }
-      const smd: SheetModelData = { name: sh.name, cells: cs };
-      // 输出样式池（styles[0] 始终为默认空样式 {}）
-      if (sh.styles && sh.styles.length > 1) {
-        smd.styles = [...sh.styles];
-      }
-      if (sh.borders && sh.borders.length > 1) {
-        smd.borders = [...sh.borders];
-      }
-      if (sh.merges && Object.keys(sh.merges).length) {
-        smd.merges = { ...sh.merges };
-      }
-      const cw: Record<number, number> = {};
-      for (let i = 0; i < sh.colWidths.length; i++) {
-        if (sh.colWidths[i] !== 100) cw[i] = sh.colWidths[i]!;
-      }
-      if (Object.keys(cw).length) smd.colWidths = cw;
-      const rh: Record<number, number> = {};
-      for (let i = 0; i < sh.rowHeights.length; i++) {
-        const hv = sh.rowHeights[i];
-        if (hv !== undefined && hv !== null) rh[i] = hv;
-      }
-      if (Object.keys(rh).length) smd.rowHeights = rh;
-      // 输出冻结窗格：仅在非零时输出，保持旧数据兼容
-      if (sh.freeze.rows !== 0 || sh.freeze.cols !== 0) {
-        smd.freeze = { rows: sh.freeze.rows, cols: sh.freeze.cols };
-      }
-      // 输出筛选状态：仅在启用时输出，保持旧数据兼容
-      if (sh.filter) {
-        smd.filter = cloneFilter(sh.filter)!;
-      }
-      // 输出条件格式规则：仅在存在时输出，保持旧数据兼容
-      if (sh.conditionalFormats && sh.conditionalFormats.length) {
-        smd.conditionalFormats = sh.conditionalFormats.map((r)  => ({ ...r }));
-      }
-      // 输出数据验证规则：仅在存在时输出，保持旧数据兼容
-      if (sh.dataValidations && sh.dataValidations.length) {
-        smd.dataValidations = sh.dataValidations.map((r) => ({
-          ...r,
-          ranges: r.ranges.map((rg) => ({ ...rg })),
-        }));
-      }
-      // 输出批注池：仅在存在时输出，保持旧数据兼容
-      if (sh.notes && Object.keys(sh.notes).length) {
-        smd.notes = Object.fromEntries(
-          Object.entries(sh.notes).map(([id, n]) => [id, { ...n }]),
-        );
-      }
-      // 输出行列分组：仅在存在时输出，保持旧数据兼容
-      if (sh.rowOutlines && sh.rowOutlines.length) {
-        smd.rowOutlines = sh.rowOutlines.map((o) => ({ ...o }));
-      }
-      if (sh.columnOutlines && sh.columnOutlines.length) {
-        smd.columnOutlines = sh.columnOutlines.map((o) => ({ ...o }));
-      }
-      return smd;
+      return cached.value;
     });
-    const js = JSON.stringify(out);
-    if (js !== lastEmittedData) {
-      lastEmittedData = js;
-      modelData.value = out;
-      if (lastEmittedDataRef) lastEmittedDataRef.value = js;
-    }
+    if (lastOutput?.length === out.length && out.every((sheet, i) => sheet === lastOutput![i])) return;
+    lastOutput = out;
+    modelData.value = out;
   }
   // 反向注入到 core-state
   s.emitModelData = emitModelData;
@@ -1441,6 +1459,8 @@ export function createSheetsOps(
     mkSheet,
 
     emitModelData,
+    recordSheetChanges,
+    isOwnModel: data => toRaw(data) === lastOutput,
     scheduleOptEmit,
 
     themeColors,

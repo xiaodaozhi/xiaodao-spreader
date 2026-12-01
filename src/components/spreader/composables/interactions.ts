@@ -188,6 +188,7 @@ export interface InteractionsState {
   onTouchStart: (e: TouchEvent) => void;
   onTouchMove: (e: TouchEvent) => void;
   onTouchEnd: () => void;
+  onTouchCancel: () => void;
 
   // 键盘
   onKeydown: (e: KeyboardEvent) => void;
@@ -210,7 +211,7 @@ export function createInteractions(
   us: UndoStylesState,
   bm: BordersMergeState,
   so: SheetsOpsState,
-  lastEmittedDataRef: { value: string },
+  onWorkbookReplace?: () => void,
 ): InteractionsState {
   // ============ 渲染器 ============
   let rp = false;
@@ -218,8 +219,8 @@ export function createInteractions(
   let rDpr = 1;
   /** 分组校验应用内对话框（由 host 通过 state.showOutlineAlert 注入） */
   let outlineAlertApi: ((message: string) => void) | undefined;
-  let drawCells: (rCtx: CanvasRenderingContext2D, sC2: number, eC2: number, sR2: number, eR2: number, rHs: number[]) => void = () => {};
-  let drawBorders: (rCtx: CanvasRenderingContext2D, sC2: number, eC2: number, sR2: number, eR2: number, rHs: number[]) => void = () => {};
+  let drawCells: (rCtx: CanvasRenderingContext2D, sC2: number, eC2: number, sR2: number, eR2: number) => void = () => {};
+  let drawBorders: (rCtx: CanvasRenderingContext2D, sC2: number, eC2: number, sR2: number, eR2: number) => void = () => {};
   let drawMergedCells: (ctx: CanvasRenderingContext2D, vx: number, vy: number, vw: number, vh: number) => void = () => {};
 
   function scheduleRender() {
@@ -345,6 +346,9 @@ export function createInteractions(
     return map;
   }
 
+  const rowOutlineColors = computed(() => buildOutlineColorMap(s.getRowOutlines(), s.rowCount));
+  const columnOutlineColors = computed(() => buildOutlineColorMap(s.getColumnOutlines(), s.colCount));
+
   function render() {
     const wrapper = so.wrapperRef.value;
     const cvs = so.canvasRef.value;
@@ -357,8 +361,8 @@ export function createInteractions(
     const H = rect.height;
     so.viewSize.w = W;
     so.viewSize.h = H;
-    cvs.width = W * rDpr;
-    cvs.height = H * rDpr;
+    if (cvs.width !== Math.floor(W * rDpr)) cvs.width = Math.floor(W * rDpr);
+    if (cvs.height !== Math.floor(H * rDpr)) cvs.height = Math.floor(H * rDpr);
     cvs.style.width = W + 'px';
     cvs.style.height = H + 'px';
     rCtx.setTransform(rDpr, 0, 0, rDpr, 0, 0);
@@ -375,8 +379,8 @@ export function createInteractions(
     const cP = s.colPositions.value;
     const rP = s.rowPositions.value;
     // 分组交替背景色索引（-1 未分组；0/1 对应 outlineGroupBg1/2）
-    const rowGroupColor = buildOutlineColorMap(s.getRowOutlines(), s.rowCount);
-    const colGroupColor = buildOutlineColorMap(s.getColumnOutlines(), s.colCount);
+    const rowGroupColor = rowOutlineColors.value;
+    const colGroupColor = columnOutlineColors.value;
 
     // ---- 冻结区域尺寸 & body 视口 ----
     const { frozenRowsHeight, frozenColumnsWidth } = s.getFrozenMetrics();
@@ -384,8 +388,8 @@ export function createInteractions(
     const bodyTop = hh + frozenRowsHeight;
     const bodyWidth = Math.max(0, W - hw - SB_SIZE - frozenColumnsWidth);
     const bodyHeight = Math.max(0, H - hh - SB_SIZE - frozenRowsHeight);
-    const frozenEC = Math.max(0, s.freeze.cols - 1);
-    const frozenER = Math.max(0, s.freeze.rows - 1);
+    const frozenEC = Math.min(s.freeze.cols - 1, s.hitCol(Math.max(0, Math.min(s.totalWidth.value - 1, W - hw))));
+    const frozenER = Math.min(s.freeze.rows - 1, s.hitRow(Math.max(0, Math.min(s.totalHeight.value - 1, H - hh))));
 
     // body 可见区间（逻辑位置 = 冻结尺寸 + body 相对滚动）
     const bodySC = Math.max(s.freeze.cols, s.hitCol(frozenColumnsWidth + sx));
@@ -400,36 +404,6 @@ export function createInteractions(
       if (hh + rP[r]! - sy >= H) break;
       bodyER = r;
     }
-    // 并集区间（含冻结区域），供 drawCells/drawBorders 迭代后按区域裁剪
-    let sC = bodySC, eC = bodyEC, sR = bodySR, eR = bodyER;
-    if (frozenColumnsWidth > 0) {
-      sC = 0;
-      eC = Math.max(eC, frozenEC);
-    }
-    if (frozenRowsHeight > 0) {
-      sR = 0;
-      eR = Math.max(eR, frozenER);
-    }
-
-    // 合并单元格的内容只在锚点处绘制；若锚点被滚出可视区域而合并区域仍与可视区相交，
-    // 需要把循环起点回退到锚点位置，否则该合并区域会整体消失（Bug 修复）
-    let iterC = sC;
-    let iterR = sR;
-    for (const key in s.merges) {
-      const m = s.merges[key];
-      if (!m) continue;
-      // 仅处理与可视区域相交、且锚点位于可视起点之前的合并区域
-      if (m.startRow > eR || m.endRow < sR || m.startCol > eC || m.endCol < sC) continue;
-      if (m.startCol < iterC) iterC = m.startCol;
-      if (m.startRow < iterR) iterR = m.startRow;
-    }
-
-    // 仅构建可见区间的行高信息，避免遍历全部行
-    const rH: number[] = new Array(iterR);
-    for (let i = iterR; i <= eR; i++) {
-      rH[i] = rP[i + 1]! - rP[i]!;
-    }
-
     rCtx.fillStyle = cs.bg;
     rCtx.fillRect(0, 0, W, H);
     rCtx.fillStyle = cs.gridBg;
@@ -438,7 +412,7 @@ export function createInteractions(
     const ed = s.editingCell.value;
 
     // 第一步：绘制背景色、选中状态、文本内容（抽取为局部函数 drawCells，坐标改用 cellToScreenRect 以兼容冻结）
-    drawCells = (rCtx: CanvasRenderingContext2D, sC2: number, eC2: number, sR2: number, eR2: number, rHs: number[]): void => {
+    drawCells = (rCtx: CanvasRenderingContext2D, sC2: number, eC2: number, sR2: number, eR2: number): void => {
       // 无任何数据验证规则时跳过全部判定（零开销快路径）
       const dvHasAny = s.dataValidations.length > 0;
       for (let row = sR2; row <= eR2; row++) {
@@ -476,7 +450,7 @@ export function createInteractions(
             // row/col 选择模式下按单个 cell 大小填色（Excel 风格「穿透合并单元格」）：
             // 即便 anchor 当前 cw/rh 是合并后的大小，也只填当前 cell(col,row) 对应的 cW[col]/rH[row]。
             if (s.selectionMode.value === 'row' || s.selectionMode.value === 'col') {
-              rCtx.fillRect(x, y, (cP[col + 1] ?? 0) - cP[col]!, rHs[row]!);
+              rCtx.fillRect(x, y, (cP[col + 1] ?? 0) - cP[col]!, (rP[row + 1]! - rP[row]!));
             } else {
               rCtx.fillRect(x, y, cw, rh);
             }
@@ -616,7 +590,7 @@ export function createInteractions(
       }
       return s.getCellBorderSide(s.cells[s.cellKey(col, row)], side);
     };
-    drawBorders = (rCtx: CanvasRenderingContext2D, sC2: number, eC2: number, sR2: number, eR2: number, _rHs: number[]): void => {
+    drawBorders = (rCtx: CanvasRenderingContext2D, sC2: number, eC2: number, sR2: number, eR2: number): void => {
       rCtx.fillStyle = BORDER_COLOR;
       for (let row = sR2; row <= eR2; row++) {
         if (s.isRowCollapsed(row)) continue; // 折叠行不绘制边框（避免 0 高度负宽残影）
@@ -1049,8 +1023,8 @@ export function createInteractions(
     const cyPad = frozenRowsHeight > 0 ? 2 : 0;
     rCtx.rect(bodyLeft - cxPad, bodyTop - cyPad, bodyWidth + cxPad, bodyHeight + cyPad);
     rCtx.clip();
-    drawCells(rCtx, iterC, eC, iterR, eR, rH);
-    drawBorders(rCtx, iterC, eC, iterR, eR, rH);
+    drawCells(rCtx, bodySC, bodyEC, bodySR, bodyER);
+    drawBorders(rCtx, bodySC, bodyEC, bodySR, bodyER);
     drawMergedCells(rCtx, bodyLeft, bodyTop, bodyWidth, bodyHeight);
     rCtx.restore();
 
@@ -1152,7 +1126,7 @@ export function createInteractions(
     rCtx.fillRect(0, hh, hw, H - hh);
     for (let row = bodySR; row <= bodyER; row++) {
       if (s.isRowHidden(row)) continue;
-      const y = hh + rP[row]! - sy, rh = rH[row]!;
+      const y = hh + rP[row]! - sy, rh = rP[row + 1]! - rP[row]!;
       if (y + rh < hh || y > H) continue;
       const gci = rowGroupColor[row];
       if (gci === 0) {
@@ -1189,7 +1163,7 @@ export function createInteractions(
       rCtx.fillRect(0, hh, hw, frozenRowsHeight);
       for (let row = 0; row <= frozenER; row++) {
         if (s.isRowHidden(row)) continue;
-        const y = hh + rP[row]!, rh = rH[row]!;
+        const y = hh + rP[row]!, rh = rP[row + 1]! - rP[row]!;
         if (y + rh < hh || y > H) continue;
         if (sel && row >= sel.startRow && row <= sel.endRow) {
           rCtx.fillStyle = cs.selectionBg;
@@ -1320,8 +1294,8 @@ export function createInteractions(
     const sx = s.scrollX.value;
     const sy = s.scrollY.value;
 
-    cvs.width = W * rDpr;
-    cvs.height = H * rDpr;
+    if (cvs.width !== Math.floor(W * rDpr)) cvs.width = Math.floor(W * rDpr);
+    if (cvs.height !== Math.floor(H * rDpr)) cvs.height = Math.floor(H * rDpr);
     cvs.style.width = W + 'px';
     cvs.style.height = H + 'px';
     frozenCtx.setTransform(rDpr, 0, 0, rDpr, 0, 0);
@@ -1334,8 +1308,8 @@ export function createInteractions(
     const bodyTop = hh + frozenRowsHeight;
     const bodyWidth = Math.max(0, W - hw - SB_SIZE - frozenColumnsWidth);
     const bodyHeight = Math.max(0, H - hh - SB_SIZE - frozenRowsHeight);
-    const frozenEC = Math.max(0, s.freeze.cols - 1);
-    const frozenER = Math.max(0, s.freeze.rows - 1);
+    const frozenEC = Math.min(s.freeze.cols - 1, s.hitCol(Math.max(0, Math.min(s.totalWidth.value - 1, W - hw))));
+    const frozenER = Math.min(s.freeze.rows - 1, s.hitRow(Math.max(0, Math.min(s.totalHeight.value - 1, H - hh))));
     const bodySC = Math.max(s.freeze.cols, s.hitCol(frozenColumnsWidth + sx));
     let bodyEC = bodySC;
     for (let c = bodySC; c < s.colCount; c++) {
@@ -1348,27 +1322,6 @@ export function createInteractions(
       if (hh + rP[r]! - sy >= H) break;
       bodyER = r;
     }
-    let sC = bodySC, eC = bodyEC, sR = bodySR, eR = bodyER;
-    if (frozenColumnsWidth > 0) {
-      sC = 0;
-      eC = Math.max(eC, frozenEC);
-    }
-    if (frozenRowsHeight > 0) {
-      sR = 0;
-      eR = Math.max(eR, frozenER);
-    }
-    let iterC = sC;
-    let iterR = sR;
-    for (const key in s.merges) {
-      const m = s.merges[key];
-      if (!m) continue;
-      if (m.startRow > eR || m.endRow < sR || m.startCol > eC || m.endCol < sC) continue;
-      if (m.startCol < iterC) iterC = m.startCol;
-      if (m.startRow < iterR) iterR = m.startRow;
-    }
-    const rH: number[] = new Array(iterR);
-    for (let i = iterR; i <= eR; i++) rH[i] = rP[i + 1]! - rP[i]!;
-
     const getBorderSideAt = (col: number, row: number, side: 'top' | 'right' | 'bottom' | 'left'): BorderSide | undefined => {
       const m = s.findMerge(col, row);
       if (m) return s.getCellBorderSide(s.cells[m.anchor], side);
@@ -1459,23 +1412,23 @@ export function createInteractions(
       frozenCtx.clip();
       frozenCtx.fillStyle = cs.gridBg;
       frozenCtx.fillRect(x, y, w, h);
-      drawCells(frozenCtx, cS, cE, rS, rE, rH);
+      drawCells(frozenCtx, cS, cE, rS, rE);
       drawBorders(frozenCtx, cS, cE, rS, rE);
       drawMergedCells(frozenCtx, x, y, w, h);
       frozenCtx.restore();
     };
     // 每个 pane 只绘制自己负责的区域：
     // - 左上角：冻结列 × 冻结行
-    // - 顶部冻结行：列可滚动（iterC..eC 包含可能跨边界的合并 anchor），行固定为冻结行
-    // - 左侧冻结列：列固定为冻结列，行可滚动（iterR..eR 包含可能跨边界的合并 anchor）
+    // - 顶部冻结行：只迭代当前可见的主体列
+    // - 左侧冻结列：只迭代当前可见的主体行
     if (frozenColumnsWidth > 0 && frozenRowsHeight > 0) {
       drawFrozenPane(HW, HH, frozenColumnsWidth, frozenRowsHeight, 0, frozenEC, 0, frozenER);
     }
     if (frozenRowsHeight > 0) {
-      drawFrozenPane(bodyLeft, HH, bodyWidth, frozenRowsHeight, iterC, eC, 0, frozenER);
+      drawFrozenPane(bodyLeft, HH, bodyWidth, frozenRowsHeight, bodySC, bodyEC, 0, frozenER);
     }
     if (frozenColumnsWidth > 0) {
-      drawFrozenPane(HW, bodyTop, frozenColumnsWidth, bodyHeight, 0, frozenEC, iterR, eR);
+      drawFrozenPane(HW, bodyTop, frozenColumnsWidth, bodyHeight, 0, frozenEC, bodySR, bodyER);
     }
 
     frozenCtx.strokeStyle = cs.headerSep;
@@ -2001,9 +1954,8 @@ export function createInteractions(
   const FILTER_BTN_M = 2;
   const FILTER_BTN_R = 2;
   /** toolbar 下拉框同款下箭头 caret（viewBox 0 0 1024 1024），复用为筛选箭头图标 */
-  const CARET_PATH = new Path2D(
-    'M180.053333 361.386667a32 32 0 0 1 45.226667 0L512 648.106667l286.72-286.72a32 32 0 1 1 45.226667 45.226666l-309.333334 309.333334a32 32 0 0 1-45.226666 0L180.053333 406.613333a32 32 0 0 1 0-45.226666z',
-  );
+  let caretPath: Path2D | undefined;
+  const caretPathData = 'M180.053333 361.386667a32 32 0 0 1 45.226667 0L512 648.106667l286.72-286.72a32 32 0 1 1 45.226667 45.226666l-309.333334 309.333334a32 32 0 0 1-45.226666 0L180.053333 406.613333a32 32 0 0 1 0-45.226666z';
 
   /** 圆角矩形路径（兼容降级，避免依赖 ctx.roundRect） */
   function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
@@ -2176,7 +2128,7 @@ export function createInteractions(
     ctx.scale(sz / 1024, sz / 1024);
     ctx.translate(-512, -512);
     ctx.fillStyle = active ? '#ffffff' : '#5a5a5a';
-    ctx.fill(CARET_PATH);
+    ctx.fill(caretPath ??= new Path2D(caretPathData));
     ctx.restore();
   }
 
@@ -2501,12 +2453,10 @@ export function createInteractions(
     const ro = !s.editable.value;
     showCtx(e.clientX, e.clientY, [
       { label: t(s.locale.value, 'cut'), action: () => {
-        bm.cutSelected();
-        so.emitModelData();
+        void bm.cutSelected();
       }, disabled: ro },
       { label: t(s.locale.value, 'copy'), action: () => bm.copyToClipboard() },
       { label: t(s.locale.value, 'paste'), action: () => {
-        us.saveUndo();
         bm.pasteFromClipboard().then(() => {
           scheduleRender();
           nextTick(() => so.emitModelData());
@@ -2545,15 +2495,10 @@ export function createInteractions(
         so.emitModelData();
       }, disabled: ro },
       { label: t(s.locale.value, 'cut'), action: () => {
-        us.saveUndo();
-        bm.copyRowCol();
-        s.clearCellsInRange(0, s.colCount - 1, s2.startRow, s2.endRow);
-        scheduleRender();
-        so.emitModelData();
+        bm.cutSelected();
       }, disabled: ro },
       { label: t(s.locale.value, 'copy'), action: () => bm.copyRowCol() },
       { label: t(s.locale.value, 'paste'), action: () => {
-        us.saveUndo();
         bm.pasteFromClipboard().then(() => {
           scheduleRender();
           nextTick(() => so.emitModelData());
@@ -2600,15 +2545,10 @@ export function createInteractions(
         so.emitModelData();
       }, disabled: ro },
       { label: t(s.locale.value, 'cut'), action: () => {
-        us.saveUndo();
-        bm.copyRowCol();
-        s.clearCellsInRange(s2.startCol, s2.endCol, 0, s.rowCount - 1);
-        scheduleRender();
-        so.emitModelData();
+        bm.cutSelected();
       }, disabled: ro },
       { label: t(s.locale.value, 'copy'), action: () => bm.copyRowCol() },
       { label: t(s.locale.value, 'paste'), action: () => {
-        us.saveUndo();
         bm.pasteFromClipboard().then(() => {
           scheduleRender();
           nextTick(() => so.emitModelData());
@@ -2656,12 +2596,10 @@ export function createInteractions(
     const ro = !s.editable.value;
     showCtx(e.clientX, e.clientY, [
       { label: t(s.locale.value, 'cut'), action: () => {
-        bm.cutSelected();
-        so.emitModelData();
+        void bm.cutSelected();
       }, disabled: ro },
       { label: t(s.locale.value, 'copy'), action: () => bm.copyToClipboard() },
       { label: t(s.locale.value, 'paste'), action: () => {
-        us.saveUndo();
         bm.pasteFromClipboard().then(() => {
           scheduleRender();
           nextTick(() => so.emitModelData());
@@ -3098,25 +3036,29 @@ export function createInteractions(
     s.autoFillState.value = { active: false, sourceRange: null, targetRange: null, direction: null, preview: false };
   }
 
+  function handleValidationArrow(x: number, y: number): boolean {
+    const hit = isValidationDropdownHit(x, y);
+    if (!hit || !s.editable.value) return false;
+    if (s.editingCell.value) {
+      void s.commitEdit().then(ok => { if (ok) openValidationDropdown(hit.col, hit.row); });
+    } else openValidationDropdown(hit.col, hit.row);
+    return true;
+  }
+
+  function onTouchCancel() {
+    if (tLongTimer !== null) clearTimeout(tLongTimer);
+    tLongTimer = null;
+    isTouch = tMoved = tSelecting = tCtxMenuOpened = false;
+    onMouseLeave();
+    s.autoFillState.value = { active: false, sourceRange: null, targetRange: null, direction: null, preview: false };
+  }
+
   function onMouseDown(e: MouseEvent) {
     if (e.button !== 0) return;
     e.preventDefault();
     ctxMenu.value = null;
     const p = getCanvasXY(e, so.canvasRef.value);
-    // 数据验证下拉箭头命中（最高优先级：高于筛选按钮 / resize / 选择）
-    const hitDv = isValidationDropdownHit(p.x, p.y);
-    if (hitDv) {
-      // 编辑中点击下拉箭头：先提交（丢弃未决输入会让用户丢失内容，直接 cancelEdit 更糟），
-      // 提交被数据验证拦截时不打开下拉，交给出错警告引导用户修正。
-      if (s.editingCell.value) {
-        void s.commitEdit().then((ok) => {
-          if (ok) openValidationDropdown(hitDv.col, hitDv.row);
-        });
-        return;
-      }
-      openValidationDropdown(hitDv.col, hitDv.row);
-      return;
-    }
+    if (handleValidationArrow(p.x, p.y)) return;
     // 批注浮层交互：编辑态点击任意处先收起编辑；查看态点「带批注单元格」保持、点别处关闭。
     // 「点击单元格即查看批注」在下方单元格选择分支处理，覆盖原「仅点右上角三角」交互。
     if (noteUi.value?.mode === 'edit') {
@@ -3441,6 +3383,13 @@ export function createInteractions(
     const rect = cvs.getBoundingClientRect();
     const x = t.clientX - rect.left, y = t.clientY - rect.top;
     const tcX = t.clientX, tcY = t.clientY;
+    if (handleValidationArrow(x, y)) return;
+    const outline = hitTestOutlineControl(x, y);
+    if (outline?.kind === 'toggle') {
+      s.toggleOutline(outline.outlineId);
+      scheduleRender();
+      return;
+    }
     // 触屏构造最小 MouseEvent（仅用 clientX/clientY 定位右键菜单）
     const makeTouchEv = (cx: number, cy: number): MouseEvent =>
       ({ clientX: cx, clientY: cy, preventDefault() {} } as unknown as MouseEvent);
@@ -3804,24 +3753,16 @@ export function createInteractions(
         if (!s.editable.value) return;
         bm.cutSelected();
         return;
-      case ctl && (e.key === 'z' || e.key === 'Z'):
+      case ctl && !sh && e.key.toLowerCase() === 'z':
         e.preventDefault();
         if (!s.editable.value) return;
         us.undo();
         return;
-      case ctl && (e.key === 'y' || e.key === 'Y'):
+      case ctl && sh && e.key.toLowerCase() === 'z':
+      case ctl && e.key.toLowerCase() === 'y':
         e.preventDefault();
         if (!s.editable.value) return;
         us.redo();
-        return;
-      case ctl && (e.key === 'v' || e.key === 'V'):
-        e.preventDefault();
-        if (!s.editable.value) return;
-        us.saveUndo();
-        bm.pasteFromClipboard().then(() => {
-          scheduleRender();
-          nextTick(() => so.emitModelData());
-        });
         return;
       case ctl && (e.key === 'a' || e.key === 'A'):
         e.preventDefault();
@@ -3896,7 +3837,7 @@ export function createInteractions(
         s.ensureVisible(s.activeCell.value.col, s.activeCell.value.row);
         scheduleRender();
         return;
-      case e.key === 'F2':
+      case !sh && e.key === 'F2':
         e.preventDefault();
         if (!s.editable.value) return;
         s.ensureVisible(s.activeCell.value.col, s.activeCell.value.row);
@@ -4046,8 +3987,10 @@ export function createInteractions(
       so.focusEditInput();
     }
   }
-  function onEditPaste(_e: ClipboardEvent) {
-    if (!s.editingCell.value) return;
+  function onEditPaste(e: ClipboardEvent) {
+    if (s.editingCell.value) return;
+    e.preventDefault();
+    if (s.editable.value) void bm.pasteFromClipboard(e.clipboardData).then(scheduleRender);
   }
   function onEditBlur() {
     setTimeout(() => {
@@ -4097,102 +4040,23 @@ export function createInteractions(
       closeDimPanel();
     };
 
-    onMounted(() => {
-      const pw = resolveSize(s.props.width);
-      const ph = resolveSize(s.props.height);
-      if (pw == null || ph == null) {
-        resizeObs = new ResizeObserver(() => applySize());
-        if (so.wrapperRef.value) resizeObs.observe(so.wrapperRef.value);
-      }
-      window.addEventListener('resize', closeViewportOverlays);
-      window.addEventListener('scroll', closeViewportOverlays, true);
-      window.visualViewport?.addEventListener('resize', closeViewportOverlays);
-      window.visualViewport?.addEventListener('scroll', closeViewportOverlays);
-      nextTick(() => {
-        applySize();
-        so.focusEditInput();
-      });
-      s.selectCell(0, 0);
-      if (so.modelData.value && so.modelData.value.length > 0) {
-        lastEmittedDataRef.value = JSON.stringify(so.modelData.value);
-        so.sheets.value = so.modelData.value.map((smd) => {
-          // 尺寸不再持久化，导入时按内容推导（含超默认 26×200 的数据）
-          const dims = deriveModelDims(smd, { colCount: s.props.colCount, rowCount: s.props.rowCount });
-          const sh = so.mkSheet(smd.name, dims);
-          const { cells: migratedCells, styles: migratedStyles } = migrateCells(smd.cells);
-          Object.assign(sh.cells, migratedCells);
-          sh.styles = smd.styles ?? migratedStyles;
-          // 边框迁移：将旧版内联边框属性迁移到 BorderPool 机制
-          if (smd.borders) {
-            sh.borders = smd.borders;
-          } else {
-            const migrated = migrateBordersInStyles(sh.styles);
-            sh.styles = migrated.styles;
-            sh.borders = migrated.borders;
-          }
-          if (smd.colWidths) {
-            for (const [c, w] of Object.entries(smd.colWidths)) {
-              const ci = Number(c);
-              if (ci >= 0 && ci < sh.colCount && w >= 30) sh.colWidths[ci] = w;
-            }
-          }
-          if (smd.rowHeights) {
-            for (const [r, h] of Object.entries(smd.rowHeights)) {
-              const ri = Number(r);
-              if (ri >= 0 && ri < sh.rowCount && h >= 24) sh.rowHeights[ri] = h;
-            }
-          }
-          if (smd.merges) {
-            for (const [k, mr] of Object.entries(smd.merges)) {
-              sh.merges![k] = { ...mr };
-            }
-          }
-          // 恢复冻结窗格：loadSheet(0) 会再做一次 clamp
-          sh.freeze = smd.freeze ? { rows: smd.freeze.rows, cols: smd.freeze.cols } : { rows: 0, cols: 0 };
-          // 恢复筛选状态（兼容旧版数据，深拷贝避免与外部数据共享引用）
-          sh.filter = normalizeLoadedFilter(smd.filter, sh.cells);
-          // 恢复数据验证规则（旧数据无该字段视为无验证）
-          sh.dataValidations = Array.isArray(smd.dataValidations) ? [...smd.dataValidations] : [];
-          // 恢复批注池（旧数据无该字段视为无批注）
-          sh.notes = smd.notes ? Object.fromEntries(Object.entries(smd.notes).map(([id, n]) => [id, { ...n }])) : {};
-          return sh;
-        });
-        if (so.sheets.value.length > 0) so.loadSheet(0);
-      }
-    });
-
-    watch(() => [s.props.width, s.props.height], () => {
-      const pw = resolveSize(s.props.width);
-      const ph = resolveSize(s.props.height);
-      if (pw != null && ph != null) {
-        resizeObs?.disconnect();
-        resizeObs = null;
-      } else if (!resizeObs && so.wrapperRef.value) {
-        resizeObs = new ResizeObserver(() => applySize());
-        resizeObs.observe(so.wrapperRef.value);
-      }
-      nextTick(() => applySize());
-    });
-
-    watch(() => s.props.theme, () => {
-      BORDER_COLOR = defaultBorderColor(s.props.theme);
-      scheduleRender();
-    });
-    watch(() => ({ ...s.cells }), () => nextTick(() => so.emitModelData()), { deep: false });
-    watch(() => ({ ...s.merges }), () => {
-      nextTick(() => so.emitModelData());
-      scheduleRender();
-    }, { deep: false });
-    watch(so.activeSheetIndex, () => nextTick(() => so.emitModelData()));
-
-    watch(() => so.modelData.value, (v) => {
-      if (!v || v.length === 0) return;
-      const nd = JSON.stringify(v);
-      if (nd === lastEmittedDataRef.value) return;
-      lastEmittedDataRef.value = nd;
-      const savedSel = s.selection.value ? { ...s.selection.value } : null;
-      const savedActive = { ...s.activeCell.value };
-      so.sheets.value = v.map((smd) => {
+    let loadingModel = false;
+    function loadWorkbook(data: typeof so.modelData.value) {
+      loadingModel = true;
+      s.cancelEdit();
+      us.undoStack.value = [];
+      us.redoStack.value = [];
+      us.paintFmt.value = null;
+      cclTabRename();
+      onTouchCancel();
+      so.cancelSortConfirmation();
+      closeViewportOverlays();
+      closeNote();
+      formulaBarDraft.value = '';
+      fbDirty = false;
+      so.sheets.value = data?.length ? data.map(input => {
+        const { cells, ...metadata } = input;
+        const smd: typeof input = { ...JSON.parse(JSON.stringify(metadata)), cells };
         // 尺寸不再持久化，导入时按内容推导（含超默认 26×200 的数据）
         const dims = deriveModelDims(smd, { colCount: s.props.colCount, rowCount: s.props.rowCount });
         const sh = so.mkSheet(smd.name, dims);
@@ -4229,6 +4093,7 @@ export function createInteractions(
         // 恢复筛选状态（兼容旧版数据，深拷贝避免与外部数据共享引用）
         sh.filter = normalizeLoadedFilter(smd.filter, sh.cells);
         // 恢复数据验证规则（旧数据无该字段视为无验证）
+        sh.conditionalFormats = (smd.conditionalFormats ?? []).map(rule => ({ ...rule, ranges: rule.ranges.map(range => ({ ...range })) }));
         sh.dataValidations = Array.isArray(smd.dataValidations) ? [...smd.dataValidations] : [];
         // 恢复行列分组（旧数据无该字段视为无分组）
         sh.rowOutlines = Array.isArray(smd.rowOutlines) ? smd.rowOutlines.map((o) => ({ ...o })) : [];
@@ -4236,19 +4101,62 @@ export function createInteractions(
         // 恢复批注池（旧数据无该字段视为无批注）
         sh.notes = smd.notes ? Object.fromEntries(Object.entries(smd.notes).map(([id, n]) => [id, { ...n }])) : {};
         return sh;
-      });
-      if (so.sheets.value.length > 0) so.loadSheet(0);
-      if (savedSel) s.selection.value = savedSel;
-      s.activeCell.value = savedActive;
-      // 若活跃单元格是合并锚点且选区仍为 1×1，自动扩展到合并范围
-      const acW = s.activeCell.value;
-      const selW = s.selection.value;
-      const mergeW = s.findMerge(acW.col, acW.row);
-      if (mergeW && mergeW.anchor === s.cellKey(acW.col, acW.row)
-        && (!selW || (selW.startCol === acW.col && selW.startRow === acW.row && selW.endCol === acW.col && selW.endRow === acW.row))) {
-        s.selectCell(acW.col, acW.row);
-      }
+      }) : [so.mkSheet('Sheet1', { colCount: s.props.colCount, rowCount: s.props.rowCount })];
+      so.loadSheet(0);
       scheduleRender();
+      nextTick(() => { loadingModel = false; });
+    }
+
+    onMounted(() => {
+      const pw = resolveSize(s.props.width);
+      const ph = resolveSize(s.props.height);
+      if (pw == null || ph == null) {
+        resizeObs = new ResizeObserver(() => applySize());
+        if (so.wrapperRef.value) resizeObs.observe(so.wrapperRef.value);
+      }
+      window.addEventListener('resize', closeViewportOverlays);
+      window.addEventListener('scroll', closeViewportOverlays, true);
+      window.visualViewport?.addEventListener('resize', closeViewportOverlays);
+      window.visualViewport?.addEventListener('scroll', closeViewportOverlays);
+      nextTick(() => {
+        applySize();
+        so.focusEditInput();
+      });
+      s.selectCell(0, 0);
+      loadWorkbook(so.modelData.value);
+    });
+
+    watch(() => [s.props.width, s.props.height], () => {
+      const pw = resolveSize(s.props.width);
+      const ph = resolveSize(s.props.height);
+      if (pw != null && ph != null) {
+        resizeObs?.disconnect();
+        resizeObs = null;
+      } else if (!resizeObs && so.wrapperRef.value) {
+        resizeObs = new ResizeObserver(() => applySize());
+        resizeObs.observe(so.wrapperRef.value);
+      }
+      nextTick(() => applySize());
+    });
+
+    watch(() => s.props.theme, () => {
+      BORDER_COLOR = defaultBorderColor(s.props.theme);
+      scheduleRender();
+    });
+    watch(s.cellRevision, () => {
+      if (!loadingModel) so.scheduleOptEmit();
+    });
+    watch(() => ({ ...s.merges }), () => {
+      if (!loadingModel) so.scheduleOptEmit();
+      scheduleRender();
+    });
+    watch(so.activeSheetIndex, () => {
+      if (!loadingModel) so.scheduleOptEmit();
+    });
+    watch(() => so.modelData.value, (value, previous) => {
+      if (value !== previous && so.isOwnModel(value)) return;
+      onWorkbookReplace?.();
+      loadWorkbook(value);
     }, { deep: true });
 
     onBeforeUnmount(() => {
@@ -4369,6 +4277,7 @@ export function createInteractions(
     onTouchStart,
     onTouchMove,
     onTouchEnd,
+    onTouchCancel,
 
     onKeydown,
 

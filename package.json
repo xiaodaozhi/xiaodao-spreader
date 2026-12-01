@@ -1,6 +1,6 @@
 {
   "name": "xiaodao-spreader",
-  "version": "0.1.52",
+  "version": "0.1.53",
   "description": "A high-performance, canvas-based spreadsheet component for Vue 3: bringing an Excel-like editing experience to the web. Keep developing!",
   "type": "module",
   "license": "MIT",
@@ -28,15 +28,16 @@
   "files": [
     "dist"
   ],
-  "main": "./dist/xiaodao-spreader.umd.js",
+  "main": "./dist/xiaodao-spreader.cjs",
   "module": "./dist/xiaodao-spreader.es.js",
   "types": "./dist/types/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/types/index.d.ts",
       "import": "./dist/xiaodao-spreader.es.js",
-      "require": "./dist/xiaodao-spreader.umd.js"
-    }
+      "require": "./dist/xiaodao-spreader.cjs"
+    },
+    "./style.css": "./dist/style.css"
   },
   "sideEffects": [
     "*.vue",
@@ -45,11 +46,12 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build && vue-tsc -p tsconfig.build.json",
+    "test:package": "node --test test/package-entries.test.js",
     "build:demo": "vite build --mode demo",
     "preview": "vite preview",
     "type-check": "vue-tsc --noEmit",
     "test": "tsc -p tsconfig.test.json && node -e \"require('fs').writeFileSync('dist-test/package.json','{\\\"type\\\":\\\"commonjs\\\"}')\" && node --test \"dist-test/test/*.test.js\"",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build && npm run test:package"
   },
   "peerDependencies": {
     "vue": "^3.4.0"

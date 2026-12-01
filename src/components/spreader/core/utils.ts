@@ -35,18 +35,63 @@ export function resolveSize(val: number | string | undefined): number | null {
   return null;
 }
 
-/** 写入剪贴板（兼容旧浏览器） */
-export function writeClipboardText(text: string): void {
-  navigator.clipboard.writeText(text).catch(() => {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand('copy');
-    document.body.removeChild(ta);
-  });
+/** Quote spreadsheet fields that would otherwise become multiple cells or rows. */
+export function serializeClipboardRows(rows: string[][]): string {
+  return rows.map(row => row.map(value => (row.length === 1 && value === '') || /["\t\r\n]/.test(value)
+    ? '"' + value.replace(/"/g, '""') + '"' : value).join('\t')).join('\n');
+}
+
+export function parseClipboardRows(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [], value = '', quoted = false, endedRow = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    endedRow = false;
+    if (ch === '"' && (quoted || !value)) {
+      if (quoted && text[i + 1] === '"') { value += '"'; i++; }
+      else quoted = !quoted;
+    } else if (!quoted && ch === '\t') {
+      row.push(value);
+      value = '';
+    } else if (!quoted && (ch === '\r' || ch === '\n')) {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(value);
+      rows.push(row);
+      row = [];
+      value = '';
+      endedRow = true;
+    } else value += ch;
+  }
+  if (!endedRow) { row.push(value); rows.push(row); }
+  return rows;
+}
+
+export async function writeClipboardText(text: string, html: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
+      await navigator.clipboard.write([new ClipboardItem({
+        'text/plain': new Blob([text], { type: 'text/plain' }),
+        'text/html': new Blob([html], { type: 'text/html' }),
+      })]);
+      return true;
+    }
+  } catch { /* Try the synchronous browser copy event. */ }
+  if (typeof document !== 'undefined') {
+    let delivered = false;
+    const copy = (e: ClipboardEvent) => {
+      if (!e.clipboardData) return;
+      e.preventDefault();
+      e.clipboardData.setData('text/plain', text);
+      e.clipboardData.setData('text/html', html);
+      delivered = true;
+    };
+    document.addEventListener('copy', copy, true);
+    try { if (document.execCommand('copy') && delivered) return true; }
+    catch { /* A text-only clipboard can still accept the selection. */ }
+    finally { document.removeEventListener('copy', copy, true); }
+  }
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch { return false; }
 }
 
 /** 根据行列索引生成单元格标志符 */

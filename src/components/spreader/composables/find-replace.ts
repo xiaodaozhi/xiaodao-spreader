@@ -7,10 +7,12 @@ import {
   ref,
   computed,
   watch,
-  onBeforeUnmount,
   type Ref,
   type ComputedRef,
 } from 'vue';
+import { validateCellValue } from '../core/data-validation';
+import { computeCellValue, clearEvalCache } from '../core/formula';
+import type { DataValidationResult } from '../core/types';
 import { t } from '../core/constants';
 import type { CoreState } from './core-state';
 import type { UndoStylesState } from './undo-styles';
@@ -49,7 +51,7 @@ export interface FindReplaceState {
   findPrev: () => void;
   replace: () => void;
   replaceAll: () => void;
-  setupLifecycle: () => void;
+  onShortcut: (event: KeyboardEvent) => void;
 }
 
 export function createFindReplace(
@@ -115,7 +117,8 @@ export function createFindReplace(
       if (!sh) return;
       const cd = sh.cells[k];
       // 仅修改 value（String 保证），保留 styleId，不改动其它属性
-      sh.cells[k] = { value: String(newVal), styleId: cd?.styleId };
+      sh.cells[k] = { ...cd, value: newVal };
+      so.recordSheetChanges(sh, [k]);
     }
   }
 
@@ -147,7 +150,7 @@ export function createFindReplace(
         // 整个工作簿：遍历所有 Sheet 的 cells（非激活 Sheet 直接读存储数据）
         so.sheets.value.forEach((sh, i) => {
           list.push(
-            ...scanSheetCells(sh.cells, i, s.cellKey, ft, matchCase.value, matchEntireCell.value),
+            ...scanSheetCells(i === so.activeSheetIndex.value ? s.cells : sh.cells, i, s.cellKey, ft, matchCase.value, matchEntireCell.value),
           );
         });
       } else if (scope.value === 'selection') {
@@ -267,64 +270,57 @@ export function createFindReplace(
     s.scheduleRender?.();
   }
 
-  function replace(): void {
-    if (!s.editable.value) return;
-    if (currentIndex.value < 0 || currentIndex.value >= results.value.length) return;
-    const m = results.value[currentIndex.value]!;
-    const raw = getRawValue(m);
-    const nv = replaceFirst(raw, findText.value, replaceText.value, matchCase.value);
-    if (nv === raw) return; // 内容未变化，跳过
+  async function replaceMatches(all: boolean) {
+    if (!s.editable.value || !findText.value) return;
+    const matches = all ? results.value : results.value.slice(currentIndex.value, currentIndex.value + 1);
+    const transform = all ? replaceAllOccurrences : replaceFirst;
+    const changes = matches.map(m => {
+      const before = getRawValue(m);
+      return { m, before, after: transform(before, findText.value, replaceText.value, matchCase.value) };
+    }).filter(change => change.before !== change.after);
+    if (!changes.length) return;
+    const epoch = s.sheetEpoch;
+    let worst: { result: DataValidationResult; match: FindResult } | undefined;
+    const rank = { stop: 3, warning: 2, information: 1 };
+    for (const { m, after } of changes) {
+      const sheet = so.sheets.value[m.sheetIndex];
+      if (!sheet) return;
+      const result = m.sheetIndex === so.activeSheetIndex.value ? s.validateCell(m.row, m.col, after)
+        : validateCellValue(after, m.col, m.row, sheet.dataValidations ?? [], {
+          cells: sheet.cells, colCount: sheet.colCount, rowCount: sheet.rowCount, locale: s.locale.value,
+          getSheetCells: s.getSheetCellsById,
+          getCellValue: (c, r) => {
+            clearEvalCache();
+            return computeCellValue(c, r, sheet.cells, sheet.colCount, sheet.rowCount);
+          },
+        });
+      if (!result.valid && (!worst || rank[result.severity ?? 'stop'] > rank[worst.result.severity ?? 'stop'])) {
+        worst = { result, match: m };
+      }
+    }
+    if (worst) {
+      const action = await s.confirmInvalidValue(worst.result, worst.match.col, worst.match.row);
+      if (action !== 'continue' || worst.result.severity === 'stop' || !s.editable.value || s.sheetEpoch !== epoch
+        || changes.some(({ m, before }) => getRawValue(m) !== before)) return;
+    }
     us.saveUndo();
-    applyReplaceValue(m, nv);
-    const idx = currentIndex.value;
+    for (const { m, after } of changes) applyReplaceValue(m, after);
+    if (all) {
+      stickyMessage.value = t(s.locale.value, 'findReplacedAll').replace('{n}', String(changes.length));
+    }
     recompute();
-    if (results.value.length > 0) {
-      // 保持当前位置（已钳制）后跳到下一个匹配，便于连续替换
-      currentIndex.value = Math.min(idx, results.value.length - 1);
-      findNext();
-    } else {
-      currentIndex.value = -1;
-    }
+    if (!all && results.value.length) locateCurrent();
     s.emitModelData?.();
     s.scheduleRender?.();
   }
 
-  function replaceAll(): void {
-    if (!s.editable.value) return;
-    const ft = findText.value;
-    if (!ft || results.value.length === 0) return;
-    us.saveUndo(); // 整个「全部替换」仅产生一次 Undo
-    let count = 0;
-    const snapshot = results.value.slice();
-    for (const m of snapshot) {
-      const raw = getRawValue(m);
-      const nv = replaceAllOccurrences(raw, ft, replaceText.value, matchCase.value);
-      if (nv !== raw) {
-        applyReplaceValue(m, nv);
-        count++;
-      }
+  function onShortcut(e: KeyboardEvent) {
+    if (e.defaultPrevented || !(e.ctrlKey || e.metaKey)) return;
+    const key = e.key.toLowerCase();
+    if (key === 'f' || key === 'h') {
+      e.preventDefault();
+      openFind();
     }
-    results.value = [];
-    currentIndex.value = -1;
-    // 使用 stickyMessage，避免随后 cells 变更触发的重算把提示覆盖掉
-    stickyMessage.value = t(s.locale.value, 'findReplacedAll').replace('{n}', String(count));
-    updateMessage();
-    s.emitModelData?.();
-    s.scheduleRender?.();
-  }
-
-  function setupLifecycle(): void {
-    const onKey = (e: KeyboardEvent) => {
-      const mod = e.ctrlKey || e.metaKey;
-      if (!mod) return;
-      const k = e.key.toLowerCase();
-      if (k === 'f' || k === 'h') {
-        e.preventDefault();
-        openFind();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   }
 
   // ===== 自动重算触发（仅查找栏打开时）=====
@@ -345,11 +341,11 @@ export function createFindReplace(
   });
   // 单元格数据变更（含编辑/粘贴等）→ 刷新结果
   watch(
-    s.cells,
+    s.cellRevision,
     () => {
       if (open.value) scheduleRecompute(false);
     },
-    { deep: true },
+
   );
   // 当前选区变更（仅选区范围搜索时）刷新结果
   watch(
@@ -388,8 +384,8 @@ export function createFindReplace(
     recompute,
     findNext,
     findPrev,
-    replace,
-    replaceAll,
-    setupLifecycle,
+    replace: () => replaceMatches(false),
+    replaceAll: () => replaceMatches(true),
+    onShortcut,
   };
 }

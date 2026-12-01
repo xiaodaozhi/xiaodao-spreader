@@ -262,7 +262,7 @@ When switching sheets, `saveSheet()` → `loadSheet(i)` is executed:
 
 ### 4.4 v-model Data Sync
 
-`emitModelData()` serializes all sheets to `SheetModelData[]` (cells with `styleId` references + the `styles` pool array) and triggers two-way binding via `modelData.value = out`. Uses `lastEmittedData` string comparison for deduplication to avoid circular updates.
+`emitModelData()` builds a `SheetModelData[]` with the changed cells and sheet metadata. It reuses the serialized output for unchanged sheets. The component recognizes its own output by array identity when the parent passes it back through `v-model:data`.
 
 ---
 
@@ -574,7 +574,7 @@ The library never touches `<html>` global classes nor spreads inline `--sp-*` on
 
 4. **Hit Testing**: `hitTestCol`/`hitTestRow` implemented as binary search (O(log n)), depends on `colPositions` computed update.
 
-5. **v-model Debouncing**: `lastEmittedData` string comparison avoids circular updates, cell changes are emitted in batch via `watch` on `nextTick`.
+5. **Batched model updates**. Cell changes in the same tick share an emission. The component skips that emission if every sheet still has the same serialized output.
 
 6. **TypeScript Strict**: All function parameters and return values have type annotations. `vue-tsc --noEmit` runs automatically before build.
 

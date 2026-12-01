@@ -1,7 +1,7 @@
 // ============ 公式引擎 ============
 
 import type { CellData } from './types';
-import { cellKey, labelToCol, parseCellRef as utilParseCellRef } from './utils';
+import { cellKey, colToLabel, labelToCol, parseCellRef as utilParseCellRef } from './utils';
 
 /**
  * 公式求值结果：
@@ -203,10 +203,7 @@ function _evalFormula(
       result = scalarOfPlain(raw);
     } else {
       const formula = raw.slice(1).trim();
-      const fm = /^([A-Za-z_][A-Za-z0-9_]*)\s*\(([\s\S]*)\)$/.exec(formula);
-      result = fm
-        ? dispatch(fm[1]!.toUpperCase(), fm[2]!, cells, colCount, rowCount, depth + 1)
-        : evalExpr(formula, cells, colCount, rowCount, depth + 1);
+      result = evalExpr(formula, cells, colCount, rowCount, depth + 1);
     }
   }
   inProgress.delete(key);
@@ -530,7 +527,8 @@ function evalExpr(
     return null;
   };
 
-  return parseCompare();
+  const result = parseCompare();
+  return pos === toks.length ? result : null;
 }
 
 interface Tok {
@@ -613,7 +611,7 @@ function tokenize(s: string): Tok[] {
         i++;
       }
       // 函数名不能以 $ 开头、也不能含 $；只有 ref 允许 $
-      if (s[i] === '(' && !name.includes('$')) {
+      if (/^\s*\(/.test(s.slice(i)) && !name.includes('$')) {
         toks.push({ type: 'func', val: name, start });
       } else {
         toks.push({ type: 'ref', val: name, start });
@@ -684,29 +682,30 @@ function dispatch(
     case 'SUM':
     case 'AVERAGE':
     case 'COUNT': {
-      const range = parseRangeRef(inner.trim(), colCount, rowCount);
-      if (!range) return null;
-      if (name === 'COUNT') {
-        let count = 0;
+      let sum = 0;
+      let count = 0;
+      function accumulate(value: FormulaValue): boolean {
+        if (value === null) return false;
+        if (typeof value === 'number') {
+          sum += value;
+          count++;
+        }
+        return true;
+      }
+      for (const arg of splitTopLevelArgs(inner)) {
+        const range = parseRangeRef(arg.trim(), colCount, rowCount);
+        if (!range) {
+          if (!accumulate(evalExpr(arg, cells, colCount, rowCount, depth))) return null;
+          continue;
+        }
         for (let c = range.sc; c <= range.ec; c++) {
           for (let r = range.sr; r <= range.er; r++) {
-            if (typeof getCellScalar(c, r, cells, colCount, rowCount) === 'number') count++;
+            if (!accumulate(getCellScalar(c, r, cells, colCount, rowCount))) return null;
           }
         }
-        return count;
       }
-      let sum = 0;
-      for (let c = range.sc; c <= range.ec; c++) {
-        for (let r = range.sr; r <= range.er; r++) {
-          sum += getNumericValue(c, r, cells, colCount, rowCount);
-        }
-      }
-      if (isNaN(sum)) return null;
-      if (name === 'AVERAGE') {
-        const cnt = (range.ec - range.sc + 1) * (range.er - range.sr + 1);
-        if (cnt === 0) return null;
-        return sum / cnt;
-      }
+      if (name === 'COUNT') return count;
+      if (name === 'AVERAGE') return count ? sum / count : null;
       return sum;
     }
 
@@ -798,15 +797,15 @@ function dispatch(
     case 'MIN': {
       const range = parseRangeRef(inner.trim(), colCount, rowCount);
       if (!range) return null;
-      const nums: number[] = [];
+      let extreme: number | null = null;
       for (let c = range.sc; c <= range.ec; c++) {
         for (let r = range.sr; r <= range.er; r++) {
           const v = getCellScalar(c, r, cells, colCount, rowCount);
-          if (typeof v === 'number') nums.push(v);
+          if (v === null) return null;
+          if (typeof v === 'number') extreme = extreme === null ? v : name === 'MAX' ? Math.max(extreme, v) : Math.min(extreme, v);
         }
       }
-      if (nums.length === 0) return null;
-      return name === 'MAX' ? Math.max(...nums) : Math.min(...nums);
+      return extreme;
     }
 
     case 'STDEV': {
@@ -816,6 +815,7 @@ function dispatch(
       for (let c = range.sc; c <= range.ec; c++) {
         for (let r = range.sr; r <= range.er; r++) {
           const v = getCellScalar(c, r, cells, colCount, rowCount);
+          if (v === null) return null;
           if (typeof v === 'number') nums.push(v);
         }
       }
@@ -886,21 +886,12 @@ function dispatch(
 /** 解析公式中引用的单元格列表（用于依赖追踪） */
 export function parseFormulaRefs(formula: string, colCount: number, rowCount: number): string[] {
   const refs: string[] = [];
-  const pattern = /(\$?[A-Z]+\$?\d+)(?::(\$?[A-Z]+\$?\d+))?/gi;
-  let m: RegExpExecArray | null;
-  while ((m = pattern.exec(formula)) !== null) {
-    const start = utilParseCellRef(m[1]!, colCount, rowCount);
-    if (!start) continue;
-    if (m[2]) {
-      const end = utilParseCellRef(m[2]!, colCount, rowCount);
-      if (!end) continue;
-      for (let c = Math.min(start.col, end.col); c <= Math.max(start.col, end.col); c++) {
-        for (let r = Math.min(start.row, end.row); r <= Math.max(start.row, end.row); r++) {
-          refs.push(cellKey(c, r));
-        }
-      }
-    } else {
-      refs.push(cellKey(start.col, start.row));
+  for (const span of referenceSpans(formula)) {
+    const first = span.first, last = span.last ?? first;
+    if (first.col >= colCount || last.col >= colCount || first.row < 0 || last.row < 0
+      || first.row >= rowCount || last.row >= rowCount) continue;
+    for (let c = Math.min(first.col, last.col); c <= Math.max(first.col, last.col); c++) {
+      for (let r = Math.min(first.row, last.row); r <= Math.max(first.row, last.row); r++) refs.push(cellKey(c, r));
     }
   }
   return refs;
@@ -949,6 +940,62 @@ export function evalFormulaCondition(
   return evalCondition(e, cells, colCount, rowCount, 0);
 }
 
+interface Reference {
+  col: number; row: number; fixedCol: string; fixedRow: string;
+}
+
+function reference(token: Tok): Reference | null {
+  if (token.type !== 'ref') return null;
+  const m = /^(\$?)([A-Z]+)(\$?)(\d+)$/i.exec(token.val);
+  return m ? { col: labelToCol(m[2]!), row: Number(m[4]) - 1, fixedCol: m[1]!, fixedRow: m[3]! } : null;
+}
+
+function* referenceSpans(formula: string) {
+  const tokens = tokenize(formula);
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!;
+    const first = reference(token);
+    if (!first) continue;
+    let end = token.start + token.val.length;
+    const next = tokens[i + 1];
+    const last = next && reference(next);
+    if (next && last && formula.slice(end, next.start).trim() === ':') {
+      end = next.start + next.val.length;
+      yield { start: token.start, end, first, last };
+      i++;
+    } else yield { start: token.start, end, first, last: undefined };
+  }
+}
+
+function rewriteReferences(formula: string, format: (ref: Reference, other?: Reference) => string): string {
+  let result = '', offset = 0;
+  for (const { start, end, first, last } of referenceSpans(formula)) {
+    result += formula.slice(offset, start);
+    const left = format(first, last);
+    if (last) {
+      const right = format(last, first);
+      result += left === '#REF!' || right === '#REF!' ? '#REF!' : left + ':' + right;
+    } else result += left;
+    offset = end;
+  }
+  return result + formula.slice(offset);
+}
+
+export function adjustFormulaReferences(formula: string, axis: 'row' | 'col', start: number, count: number, insert: boolean): string {
+  const end = start + count;
+  return rewriteReferences(formula, (ref, other) => {
+    let index = ref[axis];
+    if (insert && index >= start) index += count;
+    if (!insert && index >= start) {
+      if (index >= end) index -= count;
+      else if (other && other[axis] >= end) index = start;
+      else if (other && other[axis] < start) index = start - 1;
+      else return '#REF!';
+    }
+    return ref.fixedCol + colToLabel(axis === 'col' ? index : ref.col) + ref.fixedRow + ((axis === 'row' ? index : ref.row) + 1);
+  });
+}
+
 /** 将公式中所有单元格引用偏移 dCol, dRow（支持 $ 绝对引用） */
 export function shiftFormulaRefs(
   formula: string,
@@ -959,30 +1006,11 @@ export function shiftFormulaRefs(
   colToLabelFn: (col: number) => string,
 ): string {
   if (dCol === 0 && dRow === 0) return formula;
-  return formula.replace(
-    /(\$?)([A-Z]+)(\$?)(\d+)/gi,
-    (_match, colAbs: string, colStr: string, rowAbs: string, rowStr: string) => {
-      const col = colAbs ? labelToCol(colStr) : labelToCol(colStr) + dCol;
-      const row = rowAbs ? parseInt(rowStr, 10) - 1 : parseInt(rowStr, 10) - 1 + dRow;
-      let newColStr: string;
-      if (col < 0) {
-        newColStr = 'A';
-      } else if (col >= colCount) {
-        newColStr = colToLabelFn(colCount - 1);
-      } else {
-        newColStr = colToLabelFn(col);
-      }
-      let newRowStr: string;
-      if (row < 0) {
-        newRowStr = '1';
-      } else if (row >= rowCount) {
-        newRowStr = String(rowCount);
-      } else {
-        newRowStr = String(row + 1);
-      }
-      return (colAbs || '') + newColStr + (rowAbs || '') + newRowStr;
-    },
-  );
+  return rewriteReferences(formula, (ref) => {
+    const c = Math.max(0, Math.min(colCount - 1, ref.col + (ref.fixedCol ? 0 : dCol)));
+    const r = Math.max(0, Math.min(rowCount - 1, ref.row + (ref.fixedRow ? 0 : dRow)));
+    return ref.fixedCol + colToLabelFn(c) + ref.fixedRow + (r + 1);
+  });
 }
 
 /**
