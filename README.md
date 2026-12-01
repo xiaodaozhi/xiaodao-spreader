@@ -149,6 +149,8 @@ const myData = ref<SheetModelData[]>([
 
 ## Read-only Mode
 
+Use the mode switch in the top-right corner of the demo to browse or edit the workbook. The demo opens in edit mode and keeps the active sheet and selection when you switch. Press Enter to commit a cell before switching, or click browse to discard the draft.
+
 Pass the `editable` prop to switch the component into a read-only view (default `true`, i.e. fully editable). With `editable={false}`:
 
 - **Every mutation is blocked**: cell editing and direct typing, paste / cut / delete, the fill handle, row / column insert & resize, sorting & filtering, conditional formatting, data validation, note add/edit/delete, merge cells, borders, font / alignment / fill / text color, number format, format painter, freeze panes, find & replace, and undo / redo.

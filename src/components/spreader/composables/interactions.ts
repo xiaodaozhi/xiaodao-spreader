@@ -1810,6 +1810,7 @@ export function createInteractions(
     });
   }
   function onFormulaBarKeydown(e: KeyboardEvent) {
+    if (!s.editable.value) return;
     // IME 正在合成过程中的按键不处理（交给输入法/合成器决定），避免 Windows 下微软拼音/搜狗 Alt+Enter 第一下被合成起始事件吞掉。
     if (e.isComposing) return;
 
@@ -1886,8 +1887,10 @@ export function createInteractions(
     scheduleRender();
   }
   function onTabDblClick(i: number) {
-    // 只读模式禁止重命名（切换工作表仍放行）
-    if (!s.editable.value && i === so.activeSheetIndex.value) return;
+    if (!s.editable.value) {
+      onTabClick(i);
+      return;
+    }
     if (i !== so.activeSheetIndex.value) {
       so.saveSheet();
       so.loadSheet(i);
@@ -3968,6 +3971,7 @@ export function createInteractions(
     formulaBarDraft.value = val;
   }
   function onEditCompositionStart() {
+    if (!s.editable.value) return;
     isEditComposing = true;
     if (!s.editingCell.value) {
       s.ensureVisible(s.activeCell.value.col, s.activeCell.value.row);
@@ -3978,6 +3982,7 @@ export function createInteractions(
   }
   function onEditCompositionEnd(e: CompositionEvent) {
     isEditComposing = false;
+    if (!s.editable.value) return;
     compositionJustEnded = true;
     setTimeout(() => {
       compositionJustEnded = false;
@@ -4072,6 +4077,19 @@ export function createInteractions(
   }
 
   function setupLifecycle() {
+    watch(s.editable, (editable) => {
+      if (!editable) {
+        s.cancelEdit();
+        isEditComposing = false;
+        cclTabRename();
+        closeDimPanel();
+        us.paintFmt.value = null;
+        onMouseLeave();
+        s.autoFillState.value = { active: false, sourceRange: null, targetRange: null, direction: null, preview: false };
+      }
+      scheduleRender();
+    });
+
     const closeViewportOverlays = () => {
       ctxMenu.value = null;
       closeFilterPopup();

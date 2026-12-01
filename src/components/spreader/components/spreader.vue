@@ -167,6 +167,7 @@ function closeEditOverlays() {
   insertFuncOpen.value = false;
   undoStylesRaw.nfDialogOpen.value = false;
   sheetsOpsRaw.sortConfirmOpen.value = false;
+  if (dvAlert.value) onDvAlertResolve('cancel');
   if (interactionsRaw.noteUi.value?.mode === 'edit') interactionsRaw.closeNote();
   interactionsRaw.ctxMenu.value = null;
   interactionsRaw.closeFilterPopup();
@@ -991,6 +992,7 @@ const setDimInputRef = (el: unknown) => {
       <textarea
         :ref="setEditInputRef"
         class="cell-editor"
+        :readonly="!props.editable"
         :value="coreState.editValue"
         :style="interactions.editInputStyle"
         @input="interactions.onEditInput"

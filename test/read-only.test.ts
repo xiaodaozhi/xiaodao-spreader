@@ -104,6 +104,30 @@ test('只读: 粘贴/剪切/清除选区无效且不入 undo 栈', async () => {
     assert.equal(us.redoStack.value.length, 0);
 });
 
+test('读取剪贴板期间切到浏览模式，不写入也不扩展表格', async (t) => {
+    const { s, bm } = fullStack(true);
+    const lastCol = s.colCount - 1;
+    s.selectCell(lastCol, 0);
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    let finishRead!: (text: string) => void;
+    const pendingText = new Promise<string>((resolve) => { finishRead = resolve; });
+    Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: { clipboard: { readText: () => pendingText } },
+    });
+    t.after(() => {
+        if (previous) Object.defineProperty(globalThis, 'navigator', previous);
+        else Reflect.deleteProperty(globalThis, 'navigator');
+    });
+
+    const paste = bm.pasteFromClipboard();
+    s.editable.value = false;
+    finishRead('a\tb');
+    await paste;
+    assert.equal(s.colCount, lastCol + 1);
+    assert.deepEqual(s.cells, {});
+});
+
 test('只读: applyAutoFill 拖拽填充无效', () => {
     const { s } = fullStack(false);
     s.setCellValue(0, 0, '1');

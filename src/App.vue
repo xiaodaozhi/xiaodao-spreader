@@ -1,11 +1,19 @@
 <template>
   <div class="app-container">
+    <header class="demo-header" :class="{ dark: theme === 'dark' }">
+      <span>小刀电子表格</span>
+      <div class="mode-switch" role="group" aria-label="表格模式">
+        <button type="button" :aria-pressed="!editable" @mousedown.prevent @click="editable = false">浏览</button>
+        <button type="button" :aria-pressed="editable" @click="editable = true">编辑</button>
+      </div>
+    </header>
     <Spreadsheet
+      class="demo-sheet"
       v-model:data="myData"
       :row-count="200"
       :col-count="26"
       :theme="theme"
-      :editable="true"
+      :editable="editable"
       :locale="'zh-CN'"
     />
   </div>
@@ -14,6 +22,8 @@
 <script setup lang="ts">
 import { ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import Spreadsheet from './components/spreader';
+
+const editable = ref(true);
 
 // 主题作为响应式变量下发给表格组件（而非字面量字符串），便于运行时切换。
 // body 背景随主题同步：组件作用域外的页面底色需由消费方（demo）自行控制，
@@ -312,5 +322,50 @@ watch(myData, (v) => {
   user-select: none;
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
+}
+
+.demo-header {
+  color-scheme: light;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 12px;
+  color: light-dark(#333, #ddd);
+  border-bottom: 1px solid light-dark(#d8d8d8, #3e3e3e);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.demo-header.dark {
+  color-scheme: dark;
+}
+
+.mode-switch {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 6px;
+  background: light-dark(#ddd, #2d2d2d);
+}
+
+.mode-switch button {
+  border: 0;
+  border-radius: 4px;
+  padding: 4px 12px;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.mode-switch button[aria-pressed="true"] {
+  background: light-dark(#fff, #454545);
+  font-weight: 600;
+}
+
+.demo-sheet {
+  min-height: 0;
 }
 </style>

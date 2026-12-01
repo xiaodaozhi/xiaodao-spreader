@@ -576,7 +576,7 @@ export function createBordersMerge(
     } catch {
       return;
     }
-    if (!txt && txt !== '') return;
+    if (!s.editable.value || (!txt && txt !== '')) return;
     const lines = txt.split(/\r?\n/);
     const ac = s.activeCell.value;
     const src = copySourceRange;
@@ -616,7 +616,7 @@ export function createBordersMerge(
     const vRes = s.validateCells(jobs.map((j) => ({ col: j.c, row: j.r, value: j.val })));
     if (!vRes.valid) {
       const action = await s.confirmInvalidValue(vRes, ac.col, ac.row);
-      if (action !== 'continue') return;
+      if (action !== 'continue' || !s.editable.value) return;
     }
 
     // ---- 3. 落盘：单元格值 + 样式 +（内部复制时）数据验证规则 ----
