@@ -988,8 +988,8 @@ export function createSheetsOps(
   }
 
   function mkSheet(name: string, dims?: { colCount?: number; rowCount?: number }): SheetState {
-    const colC = Math.max(1, dims?.colCount ?? s.colCount);
-    const rowC = Math.max(1, dims?.rowCount ?? s.rowCount);
+    const colC = Math.max(1, dims?.colCount ?? s.props.colCount);
+    const rowC = Math.max(1, dims?.rowCount ?? s.props.rowCount);
     const cw: number[] = new Array(colC).fill(DEFAULT_COL_WIDTH);
     const rh: (number | undefined)[] = new Array(rowC).fill(undefined);
     return {

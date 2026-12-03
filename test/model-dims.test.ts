@@ -165,3 +165,23 @@ test('内容在默认范围内时不放大网格（无残留空网格）', () =>
   assert.equal(s.colCount, 26);
   assert.equal(s.rowCount, 200);
 });
+
+for (const [colCount, rowCount] of [[26, 200], [40, 300]] as const) {
+  test(`滚动扩展后，新建工作表使用 ${colCount} 列 ${rowCount} 行`, () => {
+    const { s, sheetsOps } = fullStack(colCount, rowCount);
+    sheetsOps.clampScroll(sheetsOps.maxScrollX.value, sheetsOps.maxScrollY.value);
+    const expandedCols = s.colCount;
+    const expandedRows = s.rowCount;
+    assert.ok(expandedCols > colCount);
+    assert.ok(expandedRows > rowCount);
+
+    const newSheetIndex = sheetsOps.addSheet();
+    assert.equal(sheetsOps.activeSheetIndex.value, newSheetIndex);
+    assert.equal(s.colCount, colCount);
+    assert.equal(s.rowCount, rowCount);
+
+    sheetsOps.switchSheet(0);
+    assert.equal(s.colCount, expandedCols);
+    assert.equal(s.rowCount, expandedRows);
+  });
+}
