@@ -1388,11 +1388,12 @@ const gridDescription = computed(() => {
 .formula-bar { --sp-formula-line-height: 28px; display: flex; align-items: flex-start; gap: 8px; flex: none; padding: 2px var(--sp-chrome-inset) 6px; background: var(--sp-formula-bar-bg); }
 .formula-bar__cell-label, .formula-bar__field { box-sizing: border-box; border: 1px solid var(--sp-formula-bar-input-border); border-radius: 5px; }
 .formula-bar__cell-label { flex: 0 0 auto; min-width: 52px; max-width: 30%; padding: 0 5px; line-height: var(--sp-formula-line-height); text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--sp-formula-bar-label-color); background: var(--sp-formula-bar-label-bg); user-select: none; }
-.formula-bar__field { flex: 1; min-width: 0; display: flex; align-items: flex-start; padding: 0 2px; color: var(--sp-formula-bar-input-color); background: var(--sp-formula-bar-input-bg); }
+.formula-bar__field { flex: 1; min-width: 0; display: flex; align-items: flex-start; padding-left: 2px; color: var(--sp-formula-bar-input-color); background: var(--sp-formula-bar-input-bg); }
 .formula-bar__field:focus-within { border-color: var(--sp-formula-bar-input-focus-border); }
 .formula-bar__buttons { display: flex; visibility: hidden; }
 .formula-bar__buttons.is-editing { visibility: visible; }
 .formula-bar__btn, .formula-bar__toggle { box-sizing: border-box; flex: 0 0 24px; width: 24px; height: var(--sp-formula-line-height); padding: 0; border: none; border-radius: 4px; background: transparent; color: var(--sp-toolbar-text-secondary); display: grid; place-items: center; cursor: pointer; }
+.formula-bar__toggle { border-radius: 0 4px 4px 0; }
 .formula-bar__btn:hover, .formula-bar__toggle:hover { background: var(--sp-toolbar-btn-hover-bg); color: var(--sp-toolbar-btn-color); }
 .formula-bar__btn--cancel:hover { color: var(--sp-formula-cancel); }
 .formula-bar__btn--accept:hover { color: var(--sp-formula-accept); }
