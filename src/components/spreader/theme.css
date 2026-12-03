@@ -10,7 +10,7 @@
 
 .spreadsheet-outer,
 .sp-spreader-overlay {
-  --sp-chrome-inset: 10px;
+  --sp-chrome-inset: 6px;
   --sp-formula-accept: #217845;
   --sp-formula-cancel: #b43c39;
   --sp-formula-bar-bg: #ffffff;
