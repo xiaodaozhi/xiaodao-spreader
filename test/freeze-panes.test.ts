@@ -5,7 +5,7 @@ import { createCoreState, type CoreState } from '../src/components/spreader/comp
 import { createUndoStyles } from '../src/components/spreader/composables/undo-styles';
 import { createSheetsOps } from '../src/components/spreader/composables/sheets-ops';
 import { HEADER_WIDTH, HEADER_HEIGHT, SB_SIZE, DEFAULT_COL_WIDTH } from '../src/components/spreader/core/constants';
-import type { SheetModelData, SheetState } from '../src/components/spreader/core/types';
+import type { SheetModelData, RuntimeSheetState } from '../src/components/spreader/core/types';
 
 // ============ 纯 core-state 测试辅助 ============
 function freshState(colCount = 26, rowCount = 200): CoreState {
@@ -30,20 +30,20 @@ function fullStack(colCount = 26, rowCount = 200) {
 
   // 占位 sheetsCtx（spreader.vue 同款模式）
   const sheetsCtx: {
-    sheets: Ref<SheetState[]>;
+    sheets: Ref<RuntimeSheetState[]>;
     activeSheetIndex: Ref<number>;
     saveSheet: () => void;
     loadSheet: (i: number) => void;
-    mkSheet: (name: string, dims?: { colCount?: number; rowCount?: number }) => SheetState;
+    mkSheet: (name: string, dims?: { colCount?: number; rowCount?: number }) => RuntimeSheetState;
   } = {
-    sheets: ref<SheetState[]>([]),
+    sheets: ref<RuntimeSheetState[]>([]),
     activeSheetIndex: ref(0),
     saveSheet: () => {},
     loadSheet: (_i: number) => {},
     mkSheet: (name: string) => ({
       id: '', name, cells: {}, merges: {}, styles: [{}], borders: [{}],
       selection: null, activeCell: { col: 0, row: 0 },
-      scrollX: 0, scrollY: 0, colWidths: [], rowHeights: [],
+      scrollX: 0, scrollY: 0, colWidths: {}, rowHeights: {},
       colCount: 0, rowCount: 0, freeze: { rows: 0, cols: 0 }, filter: null,
       conditionalFormats: [], dataValidations: [], rowOutlines: [], columnOutlines: [], notes: {},
     }),
@@ -76,7 +76,7 @@ test('freeze 默认为 { rows: 0, cols: 0 }', () => {
   assert.equal(s.freeze.cols, 0);
 });
 
-test('SheetState.freeze 为必填字段（类型层面由 ts 保证，这里验证运行时默认）', () => {
+test('RuntimeSheetState.freeze 为必填字段（类型层面由 ts 保证，这里验证运行时默认）', () => {
   const s = freshState();
   assert.ok(s.freeze && typeof s.freeze.rows === 'number' && typeof s.freeze.cols === 'number');
 });
@@ -599,7 +599,7 @@ test('v-model 整体替换后 freeze 同步（带 freeze 字段）', () => {
   const { sheetsOps, s, modelData } = fullStack(26, 200);
   modelData.value = [{ name: 'Sheet1', cells: {}, freeze: { rows: 4, cols: 2 } }];
   // 把 modelData 的 sheet 写入 sheets 数组再加载
-  // 直接构造 SheetState：通过 mkSheet 然后覆盖 freeze
+  // 直接构造 RuntimeSheetState：通过 mkSheet 然后覆盖 freeze
   const sh = sheetsOps.mkSheet('Sheet1');
   sh.freeze = { rows: 4, cols: 2 };
   sheetsOps.sheets.value = [sh];
@@ -742,19 +742,19 @@ test('跨冻结线合并：逻辑宽与冻结段位置不随 scrollX 变化', ()
   s.setFreeze(0, 1);
   s.merges[s.cellKey(0, 0)] = { startCol: 0, startRow: 0, endCol: 10, endRow: 0 };
 
-  const frozenW = s.colPositions.value[1]! - s.colPositions.value[0]!; // A 列宽
+  const frozenW = s.colPositions.value(1)! - s.colPositions.value(0)!; // A 列宽
   const bodyLeft = HEADER_WIDTH + frozenW; // 冻结分隔线屏幕 x（固定）
 
   // scrollX = 0 基准
   const rA0 = s.cellToScreenRect(0, 0);
-  const logicW0 = s.colPositions.value[11]! - s.colPositions.value[0]!;
+  const logicW0 = s.colPositions.value(11)! - s.colPositions.value(0)!;
   assert.equal(logicW0, 7 * frozenW, '逻辑宽 = 可见列总宽（隐藏列不计）');
   assert.equal(rA0.x + rA0.width, HEADER_WIDTH + 7 * frozenW, '未滚动时合并右边界 = HW + 逻辑宽');
 
   // 滚动后：逻辑宽不变；anchor（冻结段）位置与宽度不变
   s.scrollX.value = 2 * frozenW;
   const rA = s.cellToScreenRect(0, 0);
-  const logicW = s.colPositions.value[11]! - s.colPositions.value[0]!;
+  const logicW = s.colPositions.value(11)! - s.colPositions.value(0)!;
   assert.equal(logicW, logicW0, '逻辑宽不随 scrollX 变化（文本布局/冻结段背景的依据）');
   assert.equal(rA.x, rA0.x, 'A1 冻结段左边界不随 scrollX 变化');
   assert.equal(rA.width, rA0.width, 'A1 冻结段宽度不随 scrollX 变化');

@@ -5,7 +5,7 @@
  */
 import { ref, reactive, computed, watch, nextTick, toRaw, shallowRef, type Ref, type ComputedRef } from 'vue';
 import { DEFAULT_COL_WIDTH, lightTheme, darkTheme } from '../core/constants';
-import type { ThemeColors, SheetState, SheetModelData, CellData, SelectionRange, SheetFilter, DataValidationRule } from '../core/types';
+import type { ThemeColors, RuntimeSheetState, SheetModelData, CellData, SelectionRange, SheetFilter, DataValidationRule, DimensionSizes } from '../core/types';
 import { resolveSize } from '../core/utils';
 import { buildOuterStyle } from '../core/theme';
 import { adjustFormulaReferences, clearEvalCache } from '../core/formula';
@@ -14,6 +14,17 @@ import { loadNotes } from '../core/notes';
 import { parseSortKeyByDisplay, buildSortedRowOrder, looksLikeHeader, type SortOrder, type SortKey } from '../core/sort-core';
 import type { CoreState } from './core-state';
 import type { UndoStylesState } from './undo-styles';
+
+function shiftSizes(sizes: DimensionSizes, start: number, removed: number, added: number, count: number): DimensionSizes {
+  const shifted: DimensionSizes = {};
+  for (const [key, size] of Object.entries(sizes)) {
+    const index = Number(key);
+    if (index >= start && index < start + removed) continue;
+    const target = index < start ? index : index + added - removed;
+    if (target < count) shifted[target] = size;
+  }
+  return shifted;
+}
 
 /** 深拷贝筛选状态（纯 JSON 结构），避免 sheet 间共享引用 */
 function cloneFilter(f: SheetFilter | null | undefined): SheetFilter | null {
@@ -233,7 +244,7 @@ export interface SheetsOpsState {
   cancelSortConfirmation: () => void;
 
   // 多 Sheet 管理
-  sheets: Ref<SheetState[]>;
+  sheets: Ref<RuntimeSheetState[]>;
   activeSheetIndex: Ref<number>;
   saveSheet: () => void;
   loadSheet: (i: number) => void;
@@ -244,11 +255,11 @@ export interface SheetsOpsState {
   dupSheet: (i: number) => number;
   moveSheet: (i: number, d: number) => void;
   sheetCount: ComputedRef<number>;
-  mkSheet: (name: string, dims?: { colCount?: number; rowCount?: number }) => SheetState;
+  mkSheet: (name: string, dims?: { colCount?: number; rowCount?: number }) => RuntimeSheetState;
 
   // v-model emit
   emitModelData: () => void;
-  recordSheetChanges: (sheet: SheetState, keys: Iterable<string>) => void;
+  recordSheetChanges: (sheet: RuntimeSheetState, keys: Iterable<string>) => void;
   isOwnModel: (data: SheetModelData[]) => boolean;
   scheduleOptEmit: () => void;
 
@@ -327,13 +338,7 @@ export function createSheetsOps(
     // 清理可能残留的孤儿批注（被删行的 noteId 不再被任何 cell 引用）
     s.gcNotes?.();
 
-    // 重建 rowHeights：上半部不变，下半部前移，尾部清空
-    const rH = s.rowHeights.value;
-    const newRH: (number | undefined)[] = new Array(rH.length);
-    for (let r = 0; r < rS; r++) newRH[r] = rH[r];
-    for (let r = rS; r < rH.length - dr; r++) newRH[r] = rH[r + dr];
-    for (let r = rH.length - dr; r < rH.length; r++) newRH[r] = undefined;
-    s.rowHeights.value = newRH;
+    s.rowHeights.value = shiftSizes(s.rowHeights.value, rS, dr, 0, s.rowCount);
 
     // 写入新的 merges 并迁移 anchor cell 数据（此时新坐标对应的 cells 已经就位）
     applyAdjustedMerges(rebuiltMerges);
@@ -378,13 +383,7 @@ export function createSheetsOps(
     for (const sh of shifts) Reflect.deleteProperty(s.cells, sh.oldKey);
     for (const sh of shifts) s.cells[sh.newKey] = sh.cell;
 
-    // 重建 rowHeights：上半部不变，中间插入空行，下半部下移
-    const rH = s.rowHeights.value;
-    const newRH: (number | undefined)[] = new Array(origRowCount);
-    for (let r = 0; r < rS; r++) newRH[r] = rH[r];
-    for (let r = rS; r <= rE; r++) newRH[r] = undefined;
-    for (let r = rS; r + n < origRowCount; r++) newRH[r + n] = rH[r];
-    s.rowHeights.value = newRH;
+    s.rowHeights.value = shiftSizes(s.rowHeights.value, rS, 0, n, origRowCount);
 
     applyAdjustedMerges(rebuiltMerges);
     // 冻结窗格 clamp：插入行后 rowCount 已增长，freeze.rows 语义不变（保持前 N 行），仅需防御性 clamp
@@ -428,13 +427,7 @@ export function createSheetsOps(
     for (const sh of shifts) Reflect.deleteProperty(s.cells, sh.oldKey);
     for (const sh of shifts) s.cells[sh.newKey] = sh.cell;
 
-    // 重建 colWidths：左半部不变，中间插入默认列宽，右半部右移
-    const cW = s.colWidths.value;
-    const newCW: number[] = new Array(origColCount);
-    for (let c = 0; c < cS; c++) newCW[c] = cW[c]!;
-    for (let c = cS; c <= cE; c++) newCW[c] = DEFAULT_COL_WIDTH;
-    for (let c = cS; c + n < origColCount; c++) newCW[c + n] = cW[c]!;
-    s.colWidths.value = newCW;
+    s.colWidths.value = shiftSizes(s.colWidths.value, cS, 0, n, origColCount);
 
     applyAdjustedMerges(rebuiltMerges);
     // 冻结窗格 clamp：插入列后 colCount 已增长，freeze.cols 语义不变（保持前 N 列），仅需防御性 clamp
@@ -482,13 +475,7 @@ export function createSheetsOps(
     // 清理可能残留的孤儿批注（被删列的 noteId 不再被任何 cell 引用）
     s.gcNotes?.();
 
-    // 重建 colWidths：左半部不变，右半部前移，尾部清空
-    const cW = s.colWidths.value;
-    const newCW: number[] = new Array(cW.length);
-    for (let c = 0; c < cS; c++) newCW[c] = cW[c]!;
-    for (let c = cS; c < cW.length - dc; c++) newCW[c] = cW[c + dc]!;
-    for (let c = cW.length - dc; c < cW.length; c++) newCW[c] = DEFAULT_COL_WIDTH;
-    s.colWidths.value = newCW;
+    s.colWidths.value = shiftSizes(s.colWidths.value, cS, dc, 0, s.colCount);
 
     applyAdjustedMerges(rebuiltMerges);
     // 冻结窗格 clamp：删除列后确保 freeze.cols 不超出新的 colCount（直接修改避免重复 emit）
@@ -520,18 +507,11 @@ export function createSheetsOps(
         }
       }
     }
-    for (let c = s.colCount - 1; c >= 0; c--) {
-      const w = s.colWidths.value[c];
-      if (w !== undefined && w !== DEFAULT_COL_WIDTH) {
-        if (c > lastCol) lastCol = c;
-        break;
-      }
+    for (const [key, width] of Object.entries(s.colWidths.value)) {
+      if (width !== undefined && width !== DEFAULT_COL_WIDTH) lastCol = Math.max(lastCol, Number(key));
     }
-    for (let r = s.rowCount - 1; r >= 0; r--) {
-      if (s.rowHeights.value[r] !== undefined) {
-        if (r > lastRow) lastRow = r;
-        break;
-      }
+    for (const [key, height] of Object.entries(s.rowHeights.value)) {
+      if (height !== undefined) lastRow = Math.max(lastRow, Number(key));
     }
     return { lastCol, lastRow };
   }
@@ -987,11 +967,9 @@ export function createSheetsOps(
     return out;
   }
 
-  function mkSheet(name: string, dims?: { colCount?: number; rowCount?: number }): SheetState {
+  function mkSheet(name: string, dims?: { colCount?: number; rowCount?: number }): RuntimeSheetState {
     const colC = Math.max(1, dims?.colCount ?? s.props.colCount);
     const rowC = Math.max(1, dims?.rowCount ?? s.props.rowCount);
-    const cw: number[] = new Array(colC).fill(DEFAULT_COL_WIDTH);
-    const rh: (number | undefined)[] = new Array(rowC).fill(undefined);
     return {
       id: nid(), name, cells: {}, merges: {},
       styles: [{}],
@@ -999,8 +977,8 @@ export function createSheetsOps(
       selection: { startCol: 0, startRow: 0, endCol: 0, endRow: 0 },
       activeCell: { col: 0, row: 0 },
       scrollX: 0, scrollY: 0,
-      colWidths: cw,
-      rowHeights: rh,
+      colWidths: {},
+      rowHeights: {},
       colCount: colC,
       rowCount: rowC,
       freeze: { rows: 0, cols: 0 },
@@ -1012,7 +990,7 @@ export function createSheetsOps(
       notes: {},
     };
   }
-  const sheets = ref<SheetState[]>([mkSheet('Sheet1')]);
+  const sheets = ref<RuntimeSheetState[]>([mkSheet('Sheet1')]);
   const activeSheetIndex = ref(0);
   s.getSheetCellsById = id => {
     const index = sheets.value.findIndex(sheet => sheet.id === id || sheet.name === id);
@@ -1020,7 +998,7 @@ export function createSheetsOps(
   };
 
   const metadata = computed(() => ({
-    merges: { ...s.merges }, colWidths: [...s.colWidths.value], rowHeights: [...s.rowHeights.value],
+    merges: { ...s.merges }, colWidths: { ...s.colWidths.value }, rowHeights: { ...s.rowHeights.value },
     styles: [...s.styles], borders: [...s.borders], colCount: s.colCount, rowCount: s.rowCount,
     freeze: { ...s.freeze }, filter: cloneFilter(s.getFilter()),
     conditionalFormats: [...s.conditionalFormats], dataValidations: [...s.dataValidations],
@@ -1065,9 +1043,8 @@ export function createSheetsOps(
     }
     s.scrollX.value = sh.scrollX;
     s.scrollY.value = sh.scrollY;
-    s.colWidths.value = [...sh.colWidths];
-    s.rowHeights.value = [...sh.rowHeights];
-    // 同步逻辑范围：通过 s.setDims 让 dims 与 colWidths/rowHeights 同步（含裁剪 / 补齐）
+    s.colWidths.value = { ...sh.colWidths };
+    s.rowHeights.value = { ...sh.rowHeights };
     const targetCol = Math.max(1, sh.colCount ?? s.colCount);
     const targetRow = Math.max(1, sh.rowCount ?? s.rowCount);
     s.setDims?.(targetCol, targetRow);
@@ -1164,7 +1141,7 @@ export function createSheetsOps(
       n++;
       nn = `${bn} (${n})`;
     }
-    const cp: SheetState = {
+    const cp: RuntimeSheetState = {
       id: nid(), name: nn, cells: { ...src.cells },
       merges: src.merges ? { ...src.merges } : {},
       styles: [...src.styles],
@@ -1172,7 +1149,7 @@ export function createSheetsOps(
       selection: src.selection ? { ...src.selection } : null,
       activeCell: src.activeCell ? { ...src.activeCell } : { col: 0, row: 0 },
       scrollX: src.scrollX, scrollY: src.scrollY,
-      colWidths: [...src.colWidths], rowHeights: [...src.rowHeights],
+      colWidths: { ...src.colWidths }, rowHeights: { ...src.rowHeights },
       colCount: src.colCount, rowCount: src.rowCount,
       freeze: { ...src.freeze },
       filter: cloneFilter(src.filter),
@@ -1206,11 +1183,11 @@ export function createSheetsOps(
 
   // ============ v-model emit ============
   let lastOutput: SheetModelData[] | undefined;
-  const sheetOutputs = new WeakMap<SheetState, ComputedRef<SheetModelData>>();
+  const sheetOutputs = new WeakMap<RuntimeSheetState, ComputedRef<SheetModelData>>();
   const modelData = rawModelData;
 
-  const cellOutputs = new WeakMap<SheetState, Ref<Record<string, CellData>>>();
-  function recordSheetChanges(sheet: SheetState, keys: Iterable<string>) {
+  const cellOutputs = new WeakMap<RuntimeSheetState, Ref<Record<string, CellData>>>();
+  function recordSheetChanges(sheet: RuntimeSheetState, keys: Iterable<string>) {
     us.markSheetCellsChanged?.(sheet, keys);
     const cached = cellOutputs.get(sheet);
     if (!cached) return;
@@ -1231,7 +1208,7 @@ export function createSheetsOps(
     return out;
   }
 
-  function serializeSheet(sh: SheetState): SheetModelData {
+  function serializeSheet(sh: RuntimeSheetState): SheetModelData {
     let cells = cellOutputs.get(sh);
     if (!cells) {
       cells = shallowRef(Object.fromEntries(Object.entries(toRaw(sh.cells)).map(([key, cell]) => [key, exportCell(cell)])));
@@ -1249,14 +1226,13 @@ export function createSheetsOps(
       smd.merges = { ...sh.merges };
     }
     const cw: Record<number, number> = {};
-    for (let i = 0; i < sh.colWidths.length; i++) {
-      if (sh.colWidths[i] !== 100) cw[i] = sh.colWidths[i]!;
+    for (const [key, width] of Object.entries(sh.colWidths)) {
+      if (width != null && width !== DEFAULT_COL_WIDTH) cw[Number(key)] = width;
     }
     if (Object.keys(cw).length) smd.colWidths = cw;
     const rh: Record<number, number> = {};
-    for (let i = 0; i < sh.rowHeights.length; i++) {
-      const hv = sh.rowHeights[i];
-      if (hv !== undefined && hv !== null) rh[i] = hv;
+    for (const [key, height] of Object.entries(sh.rowHeights)) {
+      if (height != null) rh[Number(key)] = height;
     }
     if (Object.keys(rh).length) smd.rowHeights = rh;
     // 输出冻结窗格：仅在非零时输出，保持旧数据兼容
@@ -1361,20 +1337,19 @@ export function createSheetsOps(
   function clampScroll(sx: number | null, sy: number | null) {
     const gw = Math.max(0, viewSize.w - headerX() - SB_SIZE);
     const gh = Math.max(0, viewSize.h - headerY() - SB_SIZE);
-    const newX = sx ?? s.scrollX.value;
-    const newY = sy ?? s.scrollY.value;
+    const newX = sx !== null && Number.isFinite(sx) ? sx : s.scrollX.value;
+    const newY = sy !== null && Number.isFinite(sy) ? sy : s.scrollY.value;
 
     // 任何滚动操作（滚轮、拖拽滚动条、点击滚动条轨道）都在接近边界时触发动态扩展
     const nearMargin = 40;
-    const maxX = Math.max(0, s.totalWidth.value - gw);
-    const maxY = Math.max(0, s.totalHeight.value - gh);
-    if (
-      (newX >= maxX - nearMargin && newX > s.scrollX.value)
-      || (newY >= maxY - nearMargin && newY > s.scrollY.value)
-    ) {
-      const approxCol = Math.max(0, Math.ceil((newX + gw) / 100) + 2);
-      const approxRow = Math.max(0, Math.ceil((newY + gh) / 24) + 2);
-      s.ensureCapacity(approxCol, approxRow);
+    const right = s.totalWidth.value - gw;
+    const bottom = s.totalHeight.value - gh;
+    const growCols = newX > s.scrollX.value && newX >= Math.max(0, right) - nearMargin;
+    const growRows = newY > s.scrollY.value && newY >= Math.max(0, bottom) - nearMargin;
+    if (growCols || growRows) {
+      const minCol = growCols ? s.colCount + Math.max(0, Math.ceil((newX - right) / DEFAULT_COL_WIDTH)) : -1;
+      const minRow = growRows ? s.rowCount + Math.max(0, Math.ceil((newY - bottom) / s.defaultRowHeight)) : -1;
+      s.ensureCapacity(minCol, minRow);
     }
 
     s.scrollX.value = Math.max(0, Math.min(newX, Math.max(0, s.totalWidth.value - gw)));
@@ -1411,7 +1386,10 @@ export function createSheetsOps(
     const sel = s.selection.value;
     if (!sel) return;
     us.saveUndo();
-    for (let r = sel.startRow; r <= sel.endRow; r++) s.rowHeights.value[r] = undefined;
+    for (const key of Object.keys(s.rowHeights.value)) {
+      const row = Number(key);
+      if (row >= sel.startRow && row <= sel.endRow) delete s.rowHeights.value[row];
+    }
     s.scheduleRender?.();
     emitModelData();
   }
@@ -1420,7 +1398,10 @@ export function createSheetsOps(
     const sel = s.selection.value;
     if (!sel) return;
     us.saveUndo();
-    for (let c = sel.startCol; c <= sel.endCol; c++) s.colWidths.value[c] = DEFAULT_COL_WIDTH;
+    for (const key of Object.keys(s.colWidths.value)) {
+      const col = Number(key);
+      if (col >= sel.startCol && col <= sel.endCol) delete s.colWidths.value[col];
+    }
     s.scheduleRender?.();
     emitModelData();
   }

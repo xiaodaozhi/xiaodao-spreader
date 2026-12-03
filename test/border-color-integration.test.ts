@@ -7,7 +7,7 @@ import { createSheetsOps } from '../src/components/spreader/composables/sheets-o
 import { createBordersMerge } from '../src/components/spreader/composables/borders-merge';
 import type { BorderSideKey } from '../src/components/spreader/core/border-color';
 import { resolveSharedBorder } from '../src/components/spreader/core/border-resolve';
-import type { SheetState, SheetModelData, BorderStyle, BorderSide } from '../src/components/spreader/core/types';
+import type { RuntimeSheetState, SheetModelData, BorderStyle, BorderSide } from '../src/components/spreader/core/types';
 
 // ============ 全栈测试辅助（core-state + undo-styles + sheets-ops + borders-merge） ============
 function fullStack(colCount = 26, rowCount = 200) {
@@ -18,20 +18,20 @@ function fullStack(colCount = 26, rowCount = 200) {
 
   // 占位 sheetsCtx（spreader.vue 同款模式）
   const sheetsCtx: {
-    sheets: Ref<SheetState[]>;
+    sheets: Ref<RuntimeSheetState[]>;
     activeSheetIndex: Ref<number>;
     saveSheet: () => void;
     loadSheet: (i: number) => void;
-    mkSheet: (name: string, dims?: { colCount?: number; rowCount?: number }) => SheetState;
+    mkSheet: (name: string, dims?: { colCount?: number; rowCount?: number }) => RuntimeSheetState;
   } = {
-    sheets: ref<SheetState[]>([]),
+    sheets: ref<RuntimeSheetState[]>([]),
     activeSheetIndex: ref(0),
     saveSheet: () => {},
     loadSheet: (_i: number) => {},
     mkSheet: (name: string) => ({
       id: '', name, cells: {}, merges: {}, styles: [{}], borders: [{}],
       selection: null, activeCell: { col: 0, row: 0 },
-      scrollX: 0, scrollY: 0, colWidths: [], rowHeights: [],
+      scrollX: 0, scrollY: 0, colWidths: {}, rowHeights: {},
       colCount: 0, rowCount: 0, freeze: { rows: 0, cols: 0 }, filter: null,
       conditionalFormats: [], dataValidations: [], rowOutlines: [], columnOutlines: [], notes: {},
     }),

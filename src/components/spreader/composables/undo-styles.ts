@@ -7,7 +7,7 @@ import { ref, computed, watch, nextTick, markRaw, type ComputedRef, type Ref } f
 import { UNDO_MAX, FONT_FAMILIES, FONT_SIZES, H_ALIGN_OPTIONS, V_ALIGN_OPTIONS, DEFAULT_FONT_SIZE, t } from '../core/constants';
 import type { FontOption } from '../core/constants';
 import type { CoreState } from './core-state';
-import type { CellData, CellStyle, SheetState } from '../core/types';
+import type { CellData, CellStyle, RuntimeSheetState } from '../core/types';
 import { cloneCells as _cloneCellsFromPool } from '../core/style-pool';
 import { buildNumberFormatPresets, NF_CUSTOM, NF_MIXED, NF_GENERAL, NF_MAX_DECIMALS, NF_MIN_DECIMALS, isGeneralFormat, isDecimalsAdjustable, getEffectiveDecimals, adjustNumberFormatDecimals, normalizeNumberFormatForDisplay, type NFOption } from '../core/number-format';
 
@@ -17,7 +17,7 @@ export interface UndoStylesState {
   undoStack: Ref<UndoSnap[]>;
   redoStack: Ref<UndoSnap[]>;
   cloneCells: (src: Record<string, CellData>) => Record<string, CellData>;
-  markSheetCellsChanged: (sheet: SheetState, keys: Iterable<string>) => void;
+  markSheetCellsChanged: (sheet: RuntimeSheetState, keys: Iterable<string>) => void;
   takeSnap: () => UndoSnap;
   restoreSnap: (s: UndoSnap) => void;
   saveUndo: () => void;
@@ -110,7 +110,7 @@ export interface UndoStylesState {
 }
 
 type CellBlocks = Map<string, Record<string, CellData>>;
-type SavedSheet = { metadata: Omit<SheetState, 'cells'>; blocks: CellBlocks };
+type SavedSheet = { metadata: Omit<RuntimeSheetState, 'cells'>; blocks: CellBlocks };
 interface UndoSnap {
   sheets: SavedSheet[];
   activeSheetIndex: number;
@@ -119,11 +119,11 @@ interface UndoSnap {
 export function createUndoStyles(
   s: CoreState,
   sheetsCtx: {
-    sheets: Ref<SheetState[]>;
+    sheets: Ref<RuntimeSheetState[]>;
     activeSheetIndex: Ref<number>;
     saveSheet: () => void;
     loadSheet: (i: number) => void;
-    mkSheet: (name: string, dims?: { colCount?: number; rowCount?: number }) => SheetState;
+    mkSheet: (name: string, dims?: { colCount?: number; rowCount?: number }) => RuntimeSheetState;
   },
 ): UndoStylesState {
   // ============ 撤销/重做 ============
@@ -136,14 +136,14 @@ export function createUndoStyles(
 
   // A checkpoint shares all untouched cell blocks with the preceding checkpoint.
   // A block holds at most 16 × 16 cells, including for very wide/sparse sheets.
-  const checkpoints = new WeakMap<SheetState, { blocks: CellBlocks; dirty: Set<string> }>();
-  const metadataCache = new WeakMap<SheetState, ComputedRef<Omit<SheetState, 'cells'>>>();
-  function markSheetCellsChanged(sheet: SheetState, keys: Iterable<string>) {
+  const checkpoints = new WeakMap<RuntimeSheetState, { blocks: CellBlocks; dirty: Set<string> }>();
+  const metadataCache = new WeakMap<RuntimeSheetState, ComputedRef<Omit<RuntimeSheetState, 'cells'>>>();
+  function markSheetCellsChanged(sheet: RuntimeSheetState, keys: Iterable<string>) {
     const checkpoint = checkpoints.get(sheet);
     if (checkpoint) for (const key of keys) checkpoint.dirty.add(key);
   }
 
-  function checkpoint(sheet: SheetState): CellBlocks {
+  function checkpoint(sheet: RuntimeSheetState): CellBlocks {
     let state = checkpoints.get(sheet);
     if (!state) {
       state = { blocks: new Map(), dirty: new Set(Object.keys(sheet.cells)) };
@@ -178,7 +178,7 @@ export function createUndoStyles(
         if (!metadata) {
           metadata = computed(() => {
             const { cells: _cells, ...rest } = sheet;
-            return JSON.parse(JSON.stringify(rest)) as Omit<SheetState, 'cells'>;
+            return JSON.parse(JSON.stringify(rest)) as Omit<RuntimeSheetState, 'cells'>;
           });
           metadataCache.set(sheet, metadata);
         }
@@ -191,10 +191,9 @@ export function createUndoStyles(
   function restoreSnap(snap: UndoSnap) {
     const liveSheets = sheetsCtx.sheets.value;
     sheetsCtx.sheets.value = snap.sheets.map(({ metadata, blocks }) => {
-      const sheet = JSON.parse(JSON.stringify(metadata)) as SheetState;
+      const sheet = JSON.parse(JSON.stringify(metadata)) as RuntimeSheetState;
       const live = liveSheets.find(sh => sh.id === sheet.id);
       if (live) sheet.freeze = { ...live.freeze };
-      sheet.rowHeights = sheet.rowHeights.map(height => height ?? undefined);
       sheet.cells = {};
       for (const block of blocks.values()) Object.assign(sheet.cells, cloneCells(block));
       return sheet;

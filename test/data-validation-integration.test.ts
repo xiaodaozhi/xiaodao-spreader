@@ -7,7 +7,7 @@ import { createSheetsOps } from '../src/components/spreader/composables/sheets-o
 import { translateDvRange } from '../src/components/spreader/core/data-validation';
 import type {
   SheetModelData,
-  SheetState,
+  RuntimeSheetState,
   DataValidationRule,
   SelectionRange,
 } from '../src/components/spreader/core/types';
@@ -24,20 +24,20 @@ function fullStack(colCount = 26, rowCount = 200) {
   };
 
   const sheetsCtx: {
-    sheets: Ref<SheetState[]>;
+    sheets: Ref<RuntimeSheetState[]>;
     activeSheetIndex: Ref<number>;
     saveSheet: () => void;
     loadSheet: (i: number) => void;
-    mkSheet: (name: string, dims?: { colCount?: number; rowCount?: number }) => SheetState;
+    mkSheet: (name: string, dims?: { colCount?: number; rowCount?: number }) => RuntimeSheetState;
   } = {
-    sheets: ref<SheetState[]>([]),
+    sheets: ref<RuntimeSheetState[]>([]),
     activeSheetIndex: ref(0),
     saveSheet: () => {},
     loadSheet: (_i: number) => {},
     mkSheet: (name: string) => ({
       id: '', name, cells: {}, merges: {}, styles: [{}], borders: [{}],
       selection: null, activeCell: { col: 0, row: 0 },
-      scrollX: 0, scrollY: 0, colWidths: [], rowHeights: [],
+      scrollX: 0, scrollY: 0, colWidths: {}, rowHeights: {},
       colCount: 0, rowCount: 0, freeze: { rows: 0, cols: 0 }, filter: null,
       conditionalFormats: [], dataValidations: [], rowOutlines: [], columnOutlines: [], notes: {},
     }),

@@ -4,7 +4,7 @@ import { createUndoStyles } from '../src/components/spreader/composables/undo-st
 import { createSheetsOps } from '../src/components/spreader/composables/sheets-ops';
 import { createBordersMerge } from '../src/components/spreader/composables/borders-merge';
 import { createFindReplace } from '../src/components/spreader/composables/find-replace';
-import type { SheetModelData, SheetState } from '../src/components/spreader/core/types';
+import type { SheetModelData, RuntimeSheetState } from '../src/components/spreader/core/types';
 
 // ============ 全栈辅助（core-state + undo-styles + sheets-ops + borders-merge + find-replace） ============
 // 与 data-validation-integration.test.ts 的 fullStack 同构，额外接上 borders-merge / find-replace。
@@ -19,20 +19,20 @@ export function fullStack(editable = true) {
     };
 
     const sheetsCtx: {
-        sheets: Ref<SheetState[]>;
+        sheets: Ref<RuntimeSheetState[]>;
         activeSheetIndex: Ref<number>;
         saveSheet: () => void;
         loadSheet: (i: number) => void;
-        mkSheet: (name: string, dims?: { colCount?: number; rowCount?: number }) => SheetState;
+        mkSheet: (name: string, dims?: { colCount?: number; rowCount?: number }) => RuntimeSheetState;
     } = {
-        sheets: ref<SheetState[]>([]),
+        sheets: ref<RuntimeSheetState[]>([]),
         activeSheetIndex: ref(0),
         saveSheet: () => {},
         loadSheet: (_i: number) => {},
         mkSheet: (name: string) => ({
             id: '', name, cells: {}, merges: {}, styles: [{}], borders: [{}],
             selection: null, activeCell: { col: 0, row: 0 },
-            scrollX: 0, scrollY: 0, colWidths: [], rowHeights: [], colCount: 0, rowCount: 0, freeze: { rows: 0, cols: 0 }, filter: null,
+            scrollX: 0, scrollY: 0, colWidths: {}, rowHeights: {}, colCount: 0, rowCount: 0, freeze: { rows: 0, cols: 0 }, filter: null,
             conditionalFormats: [], dataValidations: [], rowOutlines: [], columnOutlines: [], notes: {},
         }),
     };

@@ -17,7 +17,7 @@ import DataValidationInputMessage from './pickers/data-validation-input-message.
 import NoteOverlay from './note-overlay.vue';
 import type {
   SheetModelData,
-  SheetState,
+  RuntimeSheetState,
   ConditionalFormattingRule,
   ConditionalFormattingCondition,
   CellIsOperator,
@@ -65,13 +65,13 @@ const coreStateRaw = createCoreState(
 
 // 先创建带正确类型的 sheetsCtx 占位
 const sheetsCtx: {
-  sheets: Ref<SheetState[]>;
+  sheets: Ref<RuntimeSheetState[]>;
   activeSheetIndex: Ref<number>;
   saveSheet: () => void;
   loadSheet: (i: number) => void;
-  mkSheet: (name: string, dims?: { colCount?: number; rowCount?: number }) => SheetState;
+  mkSheet: (name: string, dims?: { colCount?: number; rowCount?: number }) => RuntimeSheetState;
 } = {
-  sheets: ref<SheetState[]>([]),
+  sheets: ref<RuntimeSheetState[]>([]),
   activeSheetIndex: ref(0),
   saveSheet: () => {},
   loadSheet: (_i: number) => {},
@@ -86,8 +86,8 @@ const sheetsCtx: {
     activeCell: { col: 0, row: 0 },
     scrollX: 0,
     scrollY: 0,
-    colWidths: [],
-    rowHeights: [],
+    colWidths: {},
+    rowHeights: {},
     colCount: 0,
     rowCount: 0,
     freeze: { rows: 0, cols: 0 },

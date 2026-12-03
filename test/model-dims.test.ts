@@ -5,7 +5,7 @@ import { createCoreState } from '../src/components/spreader/composables/core-sta
 import { createUndoStyles } from '../src/components/spreader/composables/undo-styles';
 import { createSheetsOps } from '../src/components/spreader/composables/sheets-ops';
 import { deriveModelDims } from '../src/components/spreader/core/model-dims';
-import type { SheetModelData, SheetState } from '../src/components/spreader/core/types';
+import type { SheetModelData, RuntimeSheetState } from '../src/components/spreader/core/types';
 
 // ============ 全栈辅助（与 conditional-formatting.test.ts 同款模式）============
 function fullStack(colCount = 26, rowCount = 200) {
@@ -14,20 +14,20 @@ function fullStack(colCount = 26, rowCount = 200) {
     { colCount, rowCount, theme: 'light', locale: 'zh-CN' },
   );
   const sheetsCtx: {
-    sheets: Ref<SheetState[]>;
+    sheets: Ref<RuntimeSheetState[]>;
     activeSheetIndex: Ref<number>;
     saveSheet: () => void;
     loadSheet: (i: number) => void;
-    mkSheet: (name: string, dims?: { colCount?: number; rowCount?: number }) => SheetState;
+    mkSheet: (name: string, dims?: { colCount?: number; rowCount?: number }) => RuntimeSheetState;
   } = {
-    sheets: ref<SheetState[]>([]),
+    sheets: ref<RuntimeSheetState[]>([]),
     activeSheetIndex: ref(0),
     saveSheet: () => {},
     loadSheet: (_i: number) => {},
     mkSheet: (name: string) => ({
       id: '', name, cells: {}, merges: {}, styles: [{}], borders: [{}],
       selection: null, activeCell: { col: 0, row: 0 },
-      scrollX: 0, scrollY: 0, colWidths: [], rowHeights: [],
+      scrollX: 0, scrollY: 0, colWidths: {}, rowHeights: {},
       colCount: 0, rowCount: 0, freeze: { rows: 0, cols: 0 }, filter: null,
       conditionalFormats: [], dataValidations: [], rowOutlines: [], columnOutlines: [], notes: {},
     }),
@@ -185,3 +185,50 @@ for (const [colCount, rowCount] of [[26, 200], [40, 300]] as const) {
     assert.equal(s.rowCount, expandedRows);
   });
 }
+
+test('切换扩容后的大工作表时恢复滚动位置和自定义尺寸', () => {
+  const { s, sheetsOps, modelData } = fullStack();
+  const col = 999;
+  const row = 99_999;
+  sheetsOps.clampScroll(col * s.getColWidth(0), row * s.defaultRowHeight);
+  assert.ok(s.colCount > col && s.rowCount > row);
+  assert.deepEqual(s.cells, {});
+  const scroll = [s.scrollX.value, s.scrollY.value];
+  const dims = [s.colCount, s.rowCount];
+  s.colWidths.value[col] = 135;
+  s.rowHeights.value[row] = 55;
+
+  sheetsOps.addSheet();
+  sheetsOps.switchSheet(0);
+  assert.deepEqual([s.colCount, s.rowCount], dims);
+  assert.deepEqual([s.scrollX.value, s.scrollY.value], scroll);
+  assert.deepEqual(s.colWidths.value, { [col]: 135 });
+  assert.deepEqual(s.rowHeights.value, { [row]: 55 });
+  assert.equal(s.hitCol(s.colPositions.value(col)! + 134), col);
+  assert.equal(s.hitRow(s.rowPositions.value(row)! + 54), row);
+  assert.equal(s.hitRow(s.rowPositions.value(row + 1)!), row + 1);
+
+  sheetsOps.emitModelData();
+  assert.deepEqual(modelData.value[0]!.colWidths, { [col]: 135 });
+  assert.deepEqual(modelData.value[0]!.rowHeights, { [row]: 55 });
+});
+
+test('行列尺寸覆盖值跟随插入和删除，撤销后恢复', () => {
+  const { s, us, sheetsOps } = fullStack();
+  s.colWidths.value[5] = 145;
+  s.rowHeights.value[8] = 50;
+  us.saveUndo();
+
+  sheetsOps.insertCols(2, 3);
+  sheetsOps.insertRows(4, 4);
+  assert.deepEqual(s.colWidths.value, { 7: 145 });
+  assert.deepEqual(s.rowHeights.value, { 9: 50 });
+  sheetsOps.deleteCols(7, 7);
+  sheetsOps.deleteRows(9, 9);
+  assert.deepEqual(s.colWidths.value, {});
+  assert.deepEqual(s.rowHeights.value, {});
+
+  us.undo();
+  assert.deepEqual(s.colWidths.value, { 5: 145 });
+  assert.deepEqual(s.rowHeights.value, { 8: 50 });
+});

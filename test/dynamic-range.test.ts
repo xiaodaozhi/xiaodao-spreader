@@ -14,18 +14,20 @@ test('初始逻辑范围取 props 默认（26/200）', () => {
   const s = freshState();
   assert.equal(s.colCount, 26);
   assert.equal(s.rowCount, 200);
-  assert.equal(s.colWidths.value.length, 26);
-  assert.equal(s.rowHeights.value.length, 200);
+  assert.deepEqual(s.colWidths.value, {});
+  assert.deepEqual(s.rowHeights.value, {});
 });
 
-test('ensureCapacity 超过当前范围时扩展 dims 与尺寸数组，不创建空 Cell', () => {
+test('ensureCapacity 扩展逻辑范围，无需记录默认尺寸或空单元格', () => {
   const s = freshState();
   const beforeCells = Object.keys(s.cells).length;
   s.ensureCapacity(30, 250);
   assert.ok(s.colCount >= 31, `colCount 应至少扩到 31，实际 ${s.colCount}`);
   assert.ok(s.rowCount >= 251, `rowCount 应至少扩到 251，实际 ${s.rowCount}`);
-  assert.equal(s.colWidths.value.length, s.colCount);
-  assert.equal(s.rowHeights.value.length, s.rowCount);
+  assert.deepEqual(s.colWidths.value, {});
+  assert.deepEqual(s.rowHeights.value, {});
+  assert.equal(s.totalWidth.value, s.colCount * s.getColWidth(0));
+  assert.equal(s.totalHeight.value, s.rowCount * s.getRowHeight(0));
   assert.equal(Object.keys(s.cells).length, beforeCells);
 });
 
@@ -124,13 +126,15 @@ test('setDims 可正确设置更大或更小的逻辑范围', () => {
   s.setDims(50, 500);
   assert.equal(s.colCount, 50);
   assert.equal(s.rowCount, 500);
-  assert.equal(s.colWidths.value.length, 50);
-  assert.equal(s.rowHeights.value.length, 500);
+  s.colWidths.value[1] = 150;
+  s.colWidths.value[49] = 200;
+  s.rowHeights.value[1] = 50;
+  s.rowHeights.value[499] = 60;
   s.setDims(10, 10);
   assert.equal(s.colCount, 10);
   assert.equal(s.rowCount, 10);
-  assert.equal(s.colWidths.value.length, 10);
-  assert.equal(s.rowHeights.value.length, 10);
+  assert.deepEqual(s.colWidths.value, { 1: 150 });
+  assert.deepEqual(s.rowHeights.value, { 1: 50 });
 });
 
 test('稀疏存储：写入不相关位置不产生额外空 Cell', () => {

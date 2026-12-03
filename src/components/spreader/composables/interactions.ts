@@ -322,32 +322,14 @@ export function createInteractions(
   function colOutlineAnchorY(o: { level: number }, maxColL: number): number {
     return 3 + (maxColL - o.level) * OUTLINE_STEP;
   }
-  /**
-   * 为被分组覆盖的序号位分配交替背景色索引（0/1），相邻分组取不同色。
-   * 返回长度为 count 的数组，未分组位置为 -1。
-   * 规则：按 start 升序给分组排号并交替取色；某序号被多个分组覆盖时取 start 最小的外层分组色。
-   */
-  function buildOutlineColorMap(
-    outlines: Array<{ id: string; start: number; end: number }>,
-    count: number,
-  ): Int8Array {
-    const map = new Int8Array(count).fill(-1);
-    if (!outlines.length) return map;
+  /** 按分组起点交替取色，重叠处沿用起点最靠前的分组颜色。 */
+  function createOutlineColorLookup(outlines: Array<{ start: number; end: number }>) {
     const sorted = [...outlines].sort((a, b) => a.start - b.start);
-    const colorBy = new Map<string, number>();
-    sorted.forEach((o, i) => colorBy.set(o.id, i % 2));
-    for (const o of sorted) {
-      const c = colorBy.get(o.id)!;
-      const end = Math.min(o.end, count - 1);
-      for (let d = Math.max(0, o.start); d <= end; d++) {
-        if (map[d] === -1) map[d] = c;
-      }
-    }
-    return map;
+    return (index: number) => sorted.findIndex(outline => outline.start <= index && index <= outline.end) % 2;
   }
 
-  const rowOutlineColors = computed(() => buildOutlineColorMap(s.getRowOutlines(), s.rowCount));
-  const columnOutlineColors = computed(() => buildOutlineColorMap(s.getColumnOutlines(), s.colCount));
+  const rowOutlineColors = computed(() => createOutlineColorLookup(s.getRowOutlines()));
+  const columnOutlineColors = computed(() => createOutlineColorLookup(s.getColumnOutlines()));
 
   function render() {
     const wrapper = so.wrapperRef.value;
@@ -397,13 +379,13 @@ export function createInteractions(
     const bodySC = Math.max(s.freeze.cols, s.hitCol(frozenColumnsWidth + sx));
     let bodyEC = bodySC;
     for (let c = bodySC; c < s.colCount; c++) {
-      if (hw + cP[c]! - sx >= W) break;
+      if (hw + cP(c)! - sx >= W) break;
       bodyEC = c;
     }
     const bodySR = Math.max(s.freeze.rows, s.hitRow(frozenRowsHeight + sy));
     let bodyER = bodySR;
     for (let r = bodySR; r < s.rowCount; r++) {
-      if (hh + rP[r]! - sy >= H) break;
+      if (hh + rP(r)! - sy >= H) break;
       bodyER = r;
     }
     rCtx.fillStyle = cs.bg;
@@ -452,7 +434,7 @@ export function createInteractions(
             // row/col 选择模式下按单个 cell 大小填色（Excel 风格「穿透合并单元格」）：
             // 即便 anchor 当前 cw/rh 是合并后的大小，也只填当前 cell(col,row) 对应的 cW[col]/rH[row]。
             if (s.selectionMode.value === 'row' || s.selectionMode.value === 'col') {
-              rCtx.fillRect(x, y, (cP[col + 1] ?? 0) - cP[col]!, (rP[row + 1]! - rP[row]!));
+              rCtx.fillRect(x, y, (cP(col + 1) ?? 0) - cP(col)!, (rP(row + 1)! - rP(row)!));
             } else {
               rCtx.fillRect(x, y, cw, rh);
             }
@@ -807,8 +789,8 @@ export function createInteractions(
         const neighborBottom = getBorderSideAt(cc, sR - 1, 'bottom');
         const resolved = resolveSharedBorder(neighborBottom, ownBorder.top, 'cell', 'merge');
         if (resolved && resolved.width && resolved.width > 0) {
-          const sxSeg = cc < s.freeze.cols ? (HW + cP[cc]!) : (HW + cP[cc]! - sx);
-          const segW = (cP[cc + 1] ?? 0) - cP[cc]!;
+          const sxSeg = cc < s.freeze.cols ? (HW + cP(cc)!) : (HW + cP(cc)! - sx);
+          const segW = (cP(cc + 1) ?? 0) - cP(cc)!;
           paintBorderEdge(ctx, sxSeg, y, sxSeg + segW, y, resolved.width, resolved.color || BORDER_COLOR, normalizeBorderLineStyle(resolved.style));
         }
       }
@@ -819,8 +801,8 @@ export function createInteractions(
           const neighborTop = getBorderSideAt(cc, eRm + 1, 'top');
           const resolved = resolveSharedBorder(ownBorder.bottom, neighborTop, 'merge', 'cell');
           if (resolved && resolved.width && resolved.width > 0) {
-            const sxSeg = cc < s.freeze.cols ? (HW + cP[cc]!) : (HW + cP[cc]! - sx);
-            const segW = (cP[cc + 1] ?? 0) - cP[cc]!;
+            const sxSeg = cc < s.freeze.cols ? (HW + cP(cc)!) : (HW + cP(cc)! - sx);
+            const segW = (cP(cc + 1) ?? 0) - cP(cc)!;
             const yy = y + rh - resolved.width;
             paintBorderEdge(ctx, sxSeg, yy, sxSeg + segW, yy, resolved.width, resolved.color || BORDER_COLOR, normalizeBorderLineStyle(resolved.style));
           }
@@ -832,8 +814,8 @@ export function createInteractions(
         const neighborRight = getBorderSideAt(sC - 1, rr, 'right');
         const resolved = resolveSharedBorder(neighborRight, ownBorder.left, 'cell', 'merge');
         if (resolved && resolved.width && resolved.width > 0) {
-          const sySeg = rr < s.freeze.rows ? (HH + rP[rr]!) : (HH + rP[rr]! - sy);
-          const rhSeg = rP[rr + 1]! - rP[rr]!;
+          const sySeg = rr < s.freeze.rows ? (HH + rP(rr)!) : (HH + rP(rr)! - sy);
+          const rhSeg = rP(rr + 1)! - rP(rr)!;
           paintBorderEdge(ctx, ax, sySeg, ax, sySeg + rhSeg, resolved.width, resolved.color || BORDER_COLOR, normalizeBorderLineStyle(resolved.style));
         }
       }
@@ -844,8 +826,8 @@ export function createInteractions(
           const neighborLeft = getBorderSideAt(eCm + 1, rr, 'left');
           const resolved = resolveSharedBorder(ownBorder.right, neighborLeft, 'merge', 'cell');
           if (resolved && resolved.width && resolved.width > 0) {
-            const sySeg = rr < s.freeze.rows ? (HH + rP[rr]!) : (HH + rP[rr]! - sy);
-            const rhSeg = rP[rr + 1]! - rP[rr]!;
+            const sySeg = rr < s.freeze.rows ? (HH + rP(rr)!) : (HH + rP(rr)! - sy);
+            const rhSeg = rP(rr + 1)! - rP(rr)!;
             const xx = ax + aw - resolved.width;
             paintBorderEdge(ctx, xx, sySeg, xx, sySeg + rhSeg, resolved.width, resolved.color || BORDER_COLOR, normalizeBorderLineStyle(resolved.style));
           }
@@ -1005,8 +987,8 @@ export function createInteractions(
           //  - body pane 且跨冻结线（anchor 落在冻结区）：ax/ay 不含滚动偏移，需补回 -sx/-sy
           //    让文本随 body 滚动，否则会被钉在冻结分隔线不动。本次只修「不跨冻结线」的双倍滚动，
           //    跨冻结线行为保持原状，避免回退。
-          const logicW = cP[eC + 1]! - cP[aC]!;
-          const logicH = rP[eR + 1]! - rP[aR]!;
+          const logicW = cP(eC + 1)! - cP(aC)!;
+          const logicH = rP(eR + 1)! - rP(aR)!;
           const aColFrozen = aC < s.freeze.cols;
           const aRowFrozen = aR < s.freeze.rows;
           const drawX = hFrozenPane ? ax : (aColFrozen ? ax - sx : ax);
@@ -1052,11 +1034,11 @@ export function createInteractions(
     rCtx.fillStyle = cs.headerBg;
     rCtx.fillRect(hw, gY, W - hw, HH);
     for (let col = bodySC; col <= bodyEC; col++) {
-      const x = hw + cP[col]! - sx;
+      const x = hw + cP(col)! - sx;
       if (s.isColumnCollapsed(col)) continue; // 折叠列不绘制表头字母，避免内容重叠
-      const cw = (cP[col + 1] ?? 0) - cP[col]!;
+      const cw = (cP(col + 1) ?? 0) - cP(col)!;
       if (x + cw < hw || x > W) continue;
-      const gci = colGroupColor[col];
+      const gci = colGroupColor(col);
       if (gci === 0) {
         rCtx.fillStyle = cs.outlineGroupBg1;
         rCtx.fillRect(x, gY, cw, HH);
@@ -1090,9 +1072,9 @@ export function createInteractions(
       rCtx.fillStyle = cs.headerBg;
       rCtx.fillRect(hw, gY, frozenColumnsWidth, HH);
       for (let col = 0; col <= frozenEC; col++) {
-        const x = hw + cP[col]!;
+        const x = hw + cP(col)!;
         if (s.isColumnCollapsed(col)) continue; // 折叠列不绘制表头字母
-        const cw = (cP[col + 1] ?? 0) - cP[col]!;
+        const cw = (cP(col + 1) ?? 0) - cP(col)!;
         if (x + cw < hw || x > W) continue;
         if (sel && col >= sel.startCol && col <= sel.endCol) {
           rCtx.fillStyle = cs.selectionBg;
@@ -1128,9 +1110,9 @@ export function createInteractions(
     rCtx.fillRect(0, hh, hw, H - hh);
     for (let row = bodySR; row <= bodyER; row++) {
       if (s.isRowHidden(row)) continue;
-      const y = hh + rP[row]! - sy, rh = rP[row + 1]! - rP[row]!;
+      const y = hh + rP(row)! - sy, rh = rP(row + 1)! - rP(row)!;
       if (y + rh < hh || y > H) continue;
-      const gci = rowGroupColor[row];
+      const gci = rowGroupColor(row);
       if (gci === 0) {
         rCtx.fillStyle = cs.outlineGroupBg1;
         rCtx.fillRect(gX, y, HW, rh);
@@ -1165,7 +1147,7 @@ export function createInteractions(
       rCtx.fillRect(0, hh, hw, frozenRowsHeight);
       for (let row = 0; row <= frozenER; row++) {
         if (s.isRowHidden(row)) continue;
-        const y = hh + rP[row]!, rh = rP[row + 1]! - rP[row]!;
+        const y = hh + rP(row)!, rh = rP(row + 1)! - rP(row)!;
         if (y + rh < hh || y > H) continue;
         if (sel && row >= sel.startRow && row <= sel.endRow) {
           rCtx.fillStyle = cs.selectionBg;
@@ -1219,7 +1201,7 @@ export function createInteractions(
     if (s.getRowOutlines().length) {
       for (const o of s.getRowOutlines()) {
         const xc = rowOutlineAnchorX(o, maxRowL);
-        const gyT = hh + rP[o.start]! - sy;
+        const gyT = hh + rP(o.start)! - sy;
         const bx = xc - OUTLINE_BTN / 2;
         const by = gyT - OUTLINE_BTN / 2;
         rCtx.fillStyle = cs.headerBg;
@@ -1246,7 +1228,7 @@ export function createInteractions(
     if (s.getColumnOutlines().length) {
       for (const o of s.getColumnOutlines()) {
         const yc = colOutlineAnchorY(o, maxColL);
-        const gxL = hw + cP[o.start]! - sx;
+        const gxL = hw + cP(o.start)! - sx;
         const bx = gxL - OUTLINE_BTN / 2;
         const by = yc - OUTLINE_BTN / 2;
         rCtx.fillStyle = cs.headerBg;
@@ -1316,13 +1298,13 @@ export function createInteractions(
     const bodySC = Math.max(s.freeze.cols, s.hitCol(frozenColumnsWidth + sx));
     let bodyEC = bodySC;
     for (let c = bodySC; c < s.colCount; c++) {
-      if (hw + cP[c]! - sx >= W) break;
+      if (hw + cP(c)! - sx >= W) break;
       bodyEC = c;
     }
     const bodySR = Math.max(s.freeze.rows, s.hitRow(frozenRowsHeight + sy));
     let bodyER = bodySR;
     for (let r = bodySR; r < s.rowCount; r++) {
-      if (hh + rP[r]! - sy >= H) break;
+      if (hh + rP(r)! - sy >= H) break;
       bodyER = r;
     }
     const getBorderSideAt = (col: number, row: number, side: 'top' | 'right' | 'bottom' | 'left'): BorderSide | undefined => {
@@ -2204,7 +2186,7 @@ export function createInteractions(
     if (y >= hhOff()) {
       for (const o of s.getRowOutlines()) {
         const xc = rowOutlineAnchorX(o, maxRowL);
-        const gyT = hhOff() + rP[o.start]! - sy;
+        const gyT = hhOff() + rP(o.start)! - sy;
         if (Math.abs(x - xc) <= tol && Math.abs(y - gyT) <= tol) {
           return { kind: 'toggle', outlineId: o.id };
         }
@@ -2214,7 +2196,7 @@ export function createInteractions(
     if (x >= hwOff()) {
       for (const o of s.getColumnOutlines()) {
         const yc = colOutlineAnchorY(o, maxColL);
-        const gxL = hwOff() + cP[o.start]! - sx;
+        const gxL = hwOff() + cP(o.start)! - sx;
         if (Math.abs(y - yc) <= tol && Math.abs(x - gxL) <= tol) {
           return { kind: 'toggle', outlineId: o.id };
         }
@@ -2468,12 +2450,8 @@ export function createInteractions(
       { label: t(s.locale.value, 'delete'), action: () => {
         us.saveUndo();
         bm.clearSelected();
-        for (let c = 0; c < s.colCount; c++) {
-          s.colWidths.value[c] = DEFAULT_COL_WIDTH;
-        }
-        for (let r = 0; r < s.rowCount; r++) {
-          s.rowHeights.value[r] = undefined;
-        }
+        s.colWidths.value = {};
+        s.rowHeights.value = {};
         scheduleRender();
         so.emitModelData();
       }, disabled: ro },
@@ -2656,7 +2634,7 @@ export function createInteractions(
     const sel = s.selection.value;
     let cur = '';
     if (sel) {
-      const v = type === 'row' ? s.getRowHeight(sel.startRow) : s.colWidths.value[sel.startCol];
+      const v = type === 'row' ? s.getRowHeight(sel.startRow) : (s.colWidths.value[sel.startCol] ?? DEFAULT_COL_WIDTH);
       cur = v != null && v > 0 ? String(Math.round(v)) : '';
     }
     const pw = 220;
@@ -2779,7 +2757,7 @@ export function createInteractions(
     const hAlign = typeof st?.textAlign === 'string' ? st.textAlign : (shouldAlignRightByDefault(rawVForEdit, nfForEdit) ? 'right' : 'left');
     const vAlign = typeof st?.verticalAlign === 'string' ? st.verticalAlign : 'top';
     const m = s.findMerge(c, r);
-    const rhVal = m ? s.rowPositions.value[m.range.endRow + 1]! - s.rowPositions.value[r]! : s.getRowHeight(r);
+    const rhVal = m ? s.rowPositions.value(m.range.endRow + 1)! - s.rowPositions.value(r)! : s.getRowHeight(r);
     const BORDER = 2;
     const { ascent: asc, descent: desc } = s.measureFontMetrics(ffa, fsz, fw, fstyle);
     const textH = asc + desc;
@@ -2856,45 +2834,40 @@ export function createInteractions(
     if (so.maxScrollY.value <= 0) return 0;
     return (s.scrollY.value / so.maxScrollY.value) * (vTrackH.value - vThumbH.value);
   });
-  let sbDrg: 'h' | 'v' | null = null;
-  let sbMs: number = 0;
-  let sbSc: number = 0;
-  function onVStart(e: MouseEvent) {
+  let scrollbarDrag: { axis: 'h' | 'v'; pointer: number; scroll: number; max: number; travel: number } | null = null;
+  function startScrollbarDrag(e: MouseEvent, axis: 'h' | 'v') {
     e.preventDefault();
-    sbDrg = 'v';
-    sbMs = e.clientY;
-    sbSc = s.scrollY.value;
+    const vertical = axis === 'v';
+    const travel = vertical ? vTrackH.value - vThumbH.value : hTrackW.value - hThumbW.value;
+    if (travel <= 0) return;
+    // 拖拽期间固定起点和比例，扩容后同一次拖拽的事件不会叠加新的滚动范围。
+    scrollbarDrag = {
+      axis, travel,
+      pointer: vertical ? e.clientY : e.clientX,
+      scroll: vertical ? s.scrollY.value : s.scrollX.value,
+      max: vertical ? so.maxScrollY.value : so.maxScrollX.value,
+    };
     document.addEventListener('mousemove', onSbMove);
     document.addEventListener('mouseup', onSbUp);
   }
-  function onHStart(e: MouseEvent) {
-    e.preventDefault();
-    sbDrg = 'h';
-    sbMs = e.clientX;
-    sbSc = s.scrollX.value;
-    document.addEventListener('mousemove', onSbMove);
-    document.addEventListener('mouseup', onSbUp);
-  }
+  function onVStart(e: MouseEvent) { startScrollbarDrag(e, 'v'); }
+  function onHStart(e: MouseEvent) { startScrollbarDrag(e, 'h'); }
   function onSbMove(e: MouseEvent) {
-    if (sbDrg === 'v') {
-      const d = e.clientY - sbMs;
-      const r = d / (vTrackH.value - vThumbH.value);
-      so.clampScroll(null, sbSc + r * so.maxScrollY.value);
-      scheduleRender();
-    } else if (sbDrg === 'h') {
-      const d = e.clientX - sbMs;
-      const r = d / (hTrackW.value - hThumbW.value);
-      so.clampScroll(sbSc + r * so.maxScrollX.value, null);
-      scheduleRender();
-    }
+    if (!scrollbarDrag) return;
+    const { axis, pointer, scroll, max, travel } = scrollbarDrag;
+    const vertical = axis === 'v';
+    const delta = (vertical ? e.clientY : e.clientX) - pointer;
+    const target = Math.max(0, Math.min(max, scroll + delta * max / travel));
+    so.clampScroll(vertical ? null : target, vertical ? target : null);
+    scheduleRender();
   }
   function onSbUp() {
-    sbDrg = null;
+    scrollbarDrag = null;
     document.removeEventListener('mousemove', onSbMove);
     document.removeEventListener('mouseup', onSbUp);
   }
   function onVTrk(e: MouseEvent) {
-    if (sbDrg) return;
+    if (scrollbarDrag) return;
     const cr = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const y = e.clientY - cr.top;
     if (y < vThumbT.value) so.clampScroll(null, s.scrollY.value - gridVH());
@@ -2902,7 +2875,7 @@ export function createInteractions(
     scheduleRender();
   }
   function onHTrk(e: MouseEvent) {
-    if (sbDrg) return;
+    if (scrollbarDrag) return;
     const cr = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const x = e.clientX - cr.left;
     if (x < hThumbL.value) so.clampScroll(s.scrollX.value - gridVW(), null);
@@ -3089,13 +3062,13 @@ export function createInteractions(
     if (p.y < hhOff() && p.x >= hwOff()) {
       const gx = p.x - hwOff() + s.scrollX.value;
       const c = screenXToCol(p.x);
-      const cRight = c >= 0 ? (s.cellToScreenRect(0, c).x + s.colWidths.value[c]!) : -1;
+      const cRight = c >= 0 ? s.cellToScreenRect(0, c).x + (s.colWidths.value[c] ?? DEFAULT_COL_WIDTH) : -1;
       if (c >= 0 && Math.abs(p.x - cRight) <= 4) {
         if (!s.editable.value) return;
         us.saveUndo();
         isResizingC = true;
         rszTC = c;
-        rszSS = s.colWidths.value[c]!;
+        rszSS = s.colWidths.value[c] ?? DEFAULT_COL_WIDTH;
         rszSG = gx;
         scheduleRender();
         return;
@@ -3244,7 +3217,7 @@ export function createInteractions(
       }
       if (p.y < hhOff() && p.x >= hwOff()) {
         const c = screenXToCol(p.x);
-        const cRight = c >= 0 ? (s.cellToScreenRect(0, c).x + s.colWidths.value[c]!) : -1;
+        const cRight = c >= 0 ? s.cellToScreenRect(0, c).x + (s.colWidths.value[c] ?? DEFAULT_COL_WIDTH) : -1;
         if (c >= 0 && Math.abs(p.x - cRight) <= 4) {
           cvs.style.cursor = 'col-resize';
           return;
@@ -3356,21 +3329,7 @@ export function createInteractions(
     so.focusEditInput();
   }
   function onWheel(e: WheelEvent) {
-    const newX = s.scrollX.value + e.deltaX;
-    const newY = s.scrollY.value + e.deltaY;
-    // 接近右/下边界时按缓冲扩展逻辑范围，扩展后 clampScroll 自然钳制到新范围
-    const nearMargin = 40;
-    const mx = so.maxScrollX.value;
-    const my = so.maxScrollY.value;
-    if ((newX >= mx - nearMargin && e.deltaX > 0) || (newY >= my - nearMargin && e.deltaY > 0)) {
-      // 估算当前可见最后一列/行，确保扩展后能覆盖滚动目标（不截断，允许超出当前范围）
-      const gw = Math.max(0, so.viewSize.w - 28 - 11);
-      const gh = Math.max(0, so.viewSize.h - 28 - 11);
-      const approxCol = Math.max(0, Math.ceil((newX + gw) / 100) + 2);
-      const approxRow = Math.max(0, Math.ceil((newY + gh) / 24) + 2);
-      s.ensureCapacity(approxCol, approxRow);
-    }
-    so.clampScroll(newX, newY);
+    so.clampScroll(s.scrollX.value + e.deltaX, s.scrollY.value + e.deltaY);
     scheduleRender();
   }
 
@@ -3446,14 +3405,14 @@ export function createInteractions(
     if (y < hhOff() && x >= hwOff()) {
       const c = screenXToCol(x);
       if (c >= 0) {
-        const cRight = s.cellToScreenRect(0, c).x + s.colWidths.value[c]!;
+        const cRight = s.cellToScreenRect(0, c).x + (s.colWidths.value[c] ?? DEFAULT_COL_WIDTH);
         if (Math.abs(x - cRight) <= 8) {
           e.preventDefault();
           if (!s.editable.value) return;
           us.saveUndo();
           isResizingC = true;
           rszTC = c;
-          rszSS = s.colWidths.value[c]!;
+          rszSS = s.colWidths.value[c] ?? DEFAULT_COL_WIDTH;
           rszSG = (x - hwOff()) + s.scrollX.value;
           isTouch = true;
           tMoved = false;
@@ -4077,13 +4036,13 @@ export function createInteractions(
         if (smd.colWidths) {
           for (const [c, w] of Object.entries(smd.colWidths)) {
             const ci = Number(c);
-            if (ci >= 0 && ci < sh.colCount && w >= 30) sh.colWidths[ci] = w;
+            if (Number.isInteger(ci) && ci >= 0 && ci < sh.colCount && w >= 30) sh.colWidths[ci] = w;
           }
         }
         if (smd.rowHeights) {
           for (const [r, h] of Object.entries(smd.rowHeights)) {
             const ri = Number(r);
-            if (ri >= 0 && ri < sh.rowCount && h >= 24) sh.rowHeights[ri] = h;
+            if (Number.isInteger(ri) && ri >= 0 && ri < sh.rowCount && h >= 24) sh.rowHeights[ri] = h;
           }
         }
         if (smd.merges) {

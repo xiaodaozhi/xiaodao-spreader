@@ -183,9 +183,43 @@ test('one frozen row does not extend the body iteration interval during deep scr
   ui.render();
   const atTop = calls;
   calls = 0;
-  s.scrollY.value = s.rowPositions.value[5000]!;
+  s.scrollY.value = s.rowPositions.value(5000)!;
   ui.render();
   assert.ok(atTop > 0 && calls <= atTop + 30, 'body traversal must remain bounded by viewport size');
+});
+
+test('dragging past either end of a scrollbar extends only that axis once', t => {
+  const { s, us, so, bm } = fullStack();
+  const events = new EventTarget();
+  for (const [key, value] of Object.entries({ document: events, requestAnimationFrame: () => 0 })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : Reflect.deleteProperty(globalThis, key));
+  }
+  const ui = createInteractions(s, us, bm, so);
+  const move = (distance: number) => events.dispatchEvent(Object.assign(new Event('mousemove'), {
+    clientX: distance, clientY: distance,
+  }));
+  const start = Object.assign(new Event('mousedown'), { clientX: 0, clientY: 0 }) as MouseEvent;
+  const originalCols = s.colCount;
+  const originalRows = s.rowCount;
+  ui.onVStart(start);
+  move(1200);
+  const expandedRows = s.rowCount;
+  assert.ok(expandedRows > originalRows);
+  for (let distance = 1300; distance <= 4000; distance += 100) move(distance);
+  assert.equal(s.rowCount, expandedRows);
+  assert.equal(s.colCount, originalCols);
+  events.dispatchEvent(new Event('mouseup'));
+
+  ui.onHStart(start);
+  move(1200);
+  const expandedCols = s.colCount;
+  assert.ok(expandedCols > originalCols);
+  for (let distance = 1300; distance <= 4000; distance += 100) move(distance);
+  assert.equal(s.colCount, expandedCols);
+  assert.equal(s.rowCount, expandedRows);
+  events.dispatchEvent(new Event('mouseup'));
 });
 
 test('cell text retains its edges after centered headers are painted on the same canvas', t => {

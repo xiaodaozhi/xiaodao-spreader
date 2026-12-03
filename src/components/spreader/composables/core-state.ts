@@ -10,7 +10,8 @@ import { FormulaDeps, clearEvalCache, computeCellValue, parseFormulaRefs } from 
 import { formatNumber, isGeneralFormat, parseDateTimeInput, parseNumericText } from '../core/number-format';
 import { applyAutoFillPlan, validateMergeCompatibility } from '../core/autofill';
 import { colToLabel } from '../core/utils';
-import type { CellCoord, CellData, CellStyle, CellNote, SelectionRange, BorderStyle, BorderSide, FreezePane, ViewportRegion, SheetFilter, FilterColumn, ConditionalFormattingRule, ConditionalFormattingFormat, DataValidationRule, DataValidationResult, DataValidationSeverity, DimensionOutline } from '../core/types';
+import { createDimensionPositions, hitDimension, type DimensionPosition } from '../core/dimension-positions';
+import type { CellCoord, CellData, CellStyle, CellNote, SelectionRange, BorderStyle, BorderSide, FreezePane, ViewportRegion, SheetFilter, FilterColumn, ConditionalFormattingRule, ConditionalFormattingFormat, DataValidationRule, DataValidationResult, DataValidationSeverity, DimensionOutline, DimensionSizes } from '../core/types';
 import { hasNote as _noteHasNote, getNote as _noteGet, setNote as _noteSet, updateNote as _noteUpdate, removeNote as _noteRemove, getNotesInRange as _noteGetInRange, gcOrphanNotes as _noteGc } from '../core/notes';
 import { resolveConditionalFormatting, CfValueCache, genRuleId, type CFContext } from '../core/conditional-formatting';
 import {
@@ -96,13 +97,11 @@ export interface CoreState {
   /** 当前工作表逻辑有效行数（0-based exclusive），响应式，可在运行期动态增长 */
   rowCount: number;
 
-  /** 按需扩展工作表逻辑范围：当 minCol+1 > colCount 或 minRow+1 > rowCount 时，
-   *  按缓冲增量将 dims 扩展到至少覆盖目标坐标，并用默认值补齐 colWidths/rowHeights。
-   *  不创建任何空 Cell，不收缩范围。 */
+  /** 当坐标到达边界时预留一批默认尺寸的行列。 */
   ensureCapacity: (minCol: number, minRow: number) => void;
   /** 当前 colCount/rowCount 是否为动态扩展（与初始 props 不同），供加载逻辑判断 */
   hasDynamicDims: () => boolean;
-  /** 直接设置当前工作表的逻辑范围（加载/撤销恢复等受控内部场景使用；会同时裁剪或补齐 colWidths/rowHeights） */
+  /** 直接设置当前工作表的逻辑范围，并裁剪越界的尺寸覆盖值。 */
   setDims: (colCount: number, rowCount: number) => void;
 
   // 核心数据
@@ -120,8 +119,9 @@ export interface CoreState {
   activeCell: Ref<CellCoord>;
   editingCell: Ref<CellCoord | null>;
   editValue: Ref<string>;
-  colWidths: Ref<number[]>;
-  rowHeights: Ref<(number | undefined)[]>;
+  colWidths: Ref<DimensionSizes>;
+  rowHeights: Ref<DimensionSizes>;
+  defaultRowHeight: number;
   scrollX: Ref<number>;
   scrollY: Ref<number>;
 
@@ -228,10 +228,10 @@ export interface CoreState {
   cellFontSize: (c: number, r: number) => number;
 
   // 行列位置
-  colPositions: ComputedRef<number[]>;
+  colPositions: ComputedRef<DimensionPosition>;
   getRowHeight: (r: number) => number;
   _isAutoRow: (r: number) => boolean;
-  rowPositions: ComputedRef<number[]>;
+  rowPositions: ComputedRef<DimensionPosition>;
   totalWidth: ComputedRef<number>;
   totalHeight: ComputedRef<number>;
 
@@ -621,8 +621,8 @@ export function createCoreState(
   const activeCell = ref<CellCoord>({ col: 0, row: 0 });
   const editingCell = ref<CellCoord | null>(null);
   const editValue = ref('');
-  const colWidths = ref<number[]>(new Array(dims.colCount).fill(DEFAULT_COL_WIDTH));
-  const rowHeights = ref<(number | undefined)[]>(new Array(dims.rowCount).fill(undefined));
+  const colWidths = ref<DimensionSizes>({});
+  const rowHeights = ref<DimensionSizes>({});
   const scrollX = ref(0);
   const scrollY = ref(0);
   // 冻结窗格状态（默认未冻结）
@@ -704,8 +704,6 @@ export function createCoreState(
   let cellKeyFn: (c: number, r: number) => string = (c, r) => `${c},${r}`;
   let findMergeFn: (c: number, r: number) => { range: SelectionRange; anchor: string } | null = () => null;
   let cellFontSizeFn: (c: number, r: number) => number = () => DEFAULT_FONT_SIZE;
-  let colPositionsRef: ComputedRef<number[]> = computed(() => [0]);
-  let getRowHeightFn: (r: number) => number = () => AUTO_ROW_BASE;
   let expandSelectionForMergesFn: (sC: number, sR: number, eC: number, eR: number) => SelectionRange = (sC, sR, eC, eR) => ({
     startCol: Math.min(sC, eC), startRow: Math.min(sR, eR),
     endCol: Math.max(sC, eC), endRow: Math.max(sR, eR),
@@ -754,12 +752,10 @@ export function createCoreState(
 
   // ============ 列位置/行位置计算 ============
   const colPositions = computed(() => {
-    const p = [0];
-    // 使用 getColWidth（感知分组折叠返回 0），使列折叠时坐标同步收敛
-    for (let i = 0; i < dims.colCount; i++) p.push(p[i]! + getColWidth(i));
-    return p;
+    const affected = new Set(outlineCollapsedCols.value);
+    for (const index of Object.keys(colWidths.value)) affected.add(Number(index));
+    return createDimensionPositions(dims.colCount, DEFAULT_COL_WIDTH, affected, getColWidth);
   });
-  colPositionsRef = colPositions;
 
   // 后续注入的 viewSize / clampScroll（由 ensureVisible 使用）
   const viewSizeProxy = { w: 800, h: 600 };
@@ -817,9 +813,9 @@ export function createCoreState(
           const mergeInfo = findMergeFn(c, r);
           let wrapWidth: number;
           if (mergeInfo && c === mergeInfo.range.startCol && r === mergeInfo.range.startRow) {
-            wrapWidth = colPositionsRef.value[mergeInfo.range.endCol + 1]! - colPositionsRef.value[c]!;
+            wrapWidth = colPositions.value(mergeInfo.range.endCol + 1)! - colPositions.value(c)!;
           } else {
-            wrapWidth = colWidths.value[c]!;
+            wrapWidth = colWidths.value[c] ?? DEFAULT_COL_WIDTH;
           }
           const lines = getWrappedLines(ctx, v, Math.max(0, wrapWidth - 10), true);
           cellLines = lines.length;
@@ -837,7 +833,6 @@ export function createCoreState(
     const finalHeight = Math.min(MAX_ROW_HEIGHT, Math.max(AUTO_ROW_BASE, Math.round(calculated)));
     return finalHeight;
   }
-  getRowHeightFn = getRowHeight;
 
   function _isAutoRow(r: number): boolean {
     return rowHeights.value[r] === undefined;
@@ -1318,13 +1313,15 @@ export function createCoreState(
   }
 
   const rowPositions = computed(() => {
-    const p = [0];
-    for (let i = 0; i < dims.rowCount; i++) p.push(p[i]! + getRowHeightFn(i));
-    return p;
+    const affected = new Set(columnsByRow.keys());
+    for (const index of Object.keys(rowHeights.value)) affected.add(Number(index));
+    for (const row of outlineCollapsedRows.value) affected.add(row);
+    for (const row of filteredOutRows.value) affected.add(row);
+    return createDimensionPositions(dims.rowCount, AUTO_ROW_BASE, affected, getRowHeight);
   });
 
-  const totalWidth = computed(() => colPositions.value[dims.colCount]!);
-  const totalHeight = computed(() => rowPositions.value[dims.rowCount]!);
+  const totalWidth = computed(() => colPositions.value(dims.colCount)!);
+  const totalHeight = computed(() => rowPositions.value(dims.rowCount)!);
 
   // ============ 选区操作 ============
   function cellKey(c: number, r: number) {
@@ -1408,11 +1405,11 @@ export function createCoreState(
   function _mergedSpan(c: number, r: number): { w: number; h: number } {
     const m = findMergeFn(c, r);
     if (m && c === m.range.startCol && r === m.range.startRow) {
-      const w = colPositions.value[m.range.endCol + 1]! - colPositions.value[c]!;
-      const h = rowPositions.value[m.range.endRow + 1]! - rowPositions.value[r]!;
+      const w = colPositions.value(m.range.endCol + 1)! - colPositions.value(c)!;
+      const h = rowPositions.value(m.range.endRow + 1)! - rowPositions.value(r)!;
       return { w, h };
     }
-    return { w: getColWidth(c), h: getRowHeightFn(r) };
+    return { w: getColWidth(c), h: getRowHeight(r) };
   }
 
   function expandSelectionForMerges(sC: number, sR: number, eC: number, eR: number): SelectionRange {
@@ -2077,27 +2074,11 @@ export function createCoreState(
 
   // ============ 二分命中 ============
   function hitCol(x: number) {
-    const p = colPositions.value;
-    if (x < 0 || x >= p[dims.colCount]!) return -1;
-    let lo = 0, hi = dims.colCount - 1;
-    while (lo < hi) {
-      const m = (lo + hi + 1) >> 1;
-      if (p[m]! <= x) lo = m;
-      else hi = m - 1;
-    }
-    return lo;
+    return hitDimension(x, dims.colCount, colPositions.value);
   }
 
   function hitRow(y: number) {
-    const p = rowPositions.value;
-    if (y < 0 || y >= p[dims.rowCount]!) return -1;
-    let lo = 0, hi = dims.rowCount - 1;
-    while (lo < hi) {
-      const m = (lo + hi + 1) >> 1;
-      if (p[m]! <= y) lo = m;
-      else hi = m - 1;
-    }
-    return lo;
+    return hitDimension(y, dims.rowCount, rowPositions.value);
   }
 
   // ============ 冻结窗格 ============
@@ -2124,8 +2105,8 @@ export function createCoreState(
   }
 
   function getFrozenMetrics() {
-    const frozenColumnsWidth = colPositions.value[freeze.cols] ?? 0;
-    const frozenRowsHeight = rowPositions.value[freeze.rows] ?? 0;
+    const frozenColumnsWidth = colPositions.value(freeze.cols) ?? 0;
+    const frozenRowsHeight = rowPositions.value(freeze.rows) ?? 0;
     return { frozenRowsHeight, frozenColumnsWidth };
   }
 
@@ -2166,12 +2147,12 @@ export function createCoreState(
   function cellToScreenRect(row: number, col: number) {
     const cP = colPositions.value;
     const rP = rowPositions.value;
-    const logicalX = cP[col] ?? 0;
-    const logicalY = rP[row] ?? 0;
+    const logicalX = cP(col) ?? 0;
+    const logicalY = rP(row) ?? 0;
     const m = findMergeFn(col, row);
     // 非合并格宽高：用折叠感知的位置差（折叠列 → 0），避免折叠后仍按原始列宽绘制导致内容重叠
-    const cw = m ? (cP[m.range.endCol + 1] ?? logicalX) - logicalX : ((cP[col + 1] ?? logicalX) - logicalX);
-    const rh = m ? (rP[m.range.endRow + 1] ?? logicalY) - logicalY : getRowHeightFn(row);
+    const cw = m ? (cP(m.range.endCol + 1) ?? logicalX) - logicalX : ((cP(col + 1) ?? logicalX) - logicalX);
+    const rh = m ? (rP(m.range.endRow + 1) ?? logicalY) - logicalY : getRowHeight(row);
     const colFrozen = col < freeze.cols;
     const rowFrozen = row < freeze.rows;
     // 冻结方向不参与滚动偏移；body 方向使用 body-relative scrollX/scrollY
@@ -2208,11 +2189,11 @@ export function createCoreState(
     const cP = colPositions.value;
     const rP = rowPositions.value;
     // body-relative 逻辑坐标：扣掉冻结区域尺寸
-    const cx = (cP[col] ?? 0) - frozenColumnsWidth;
-    const cy = (rP[row] ?? 0) - frozenRowsHeight;
+    const cx = (cP(col) ?? 0) - frozenColumnsWidth;
+    const cy = (rP(row) ?? 0) - frozenRowsHeight;
     const m = findMergeFn(col, row);
-    const cw = m ? (cP[m.range.endCol + 1] ?? 0) - (cP[col] ?? 0) : (colWidths.value[col] ?? 0);
-    const ch = m ? (rP[m.range.endRow + 1] ?? 0) - (rP[row] ?? 0) : getRowHeightFn(row);
+    const cw = m ? (cP(m.range.endCol + 1) ?? 0) - (cP(col) ?? 0) : (col >= 0 && col < dims.colCount ? colWidths.value[col] ?? DEFAULT_COL_WIDTH : 0);
+    const ch = m ? (rP(m.range.endRow + 1) ?? 0) - (rP(row) ?? 0) : getRowHeight(row);
     let sx = scrollX.value;
     let sy = scrollY.value;
     if (cx < sx) sx = cx;
@@ -2229,19 +2210,11 @@ export function createCoreState(
     const targetRow = minRow + 1;
     let grew = false;
     if (targetCol >= dims.colCount) {
-      const newColCount = Math.max(dims.colCount + EXTEND_COL_STEP, targetCol);
-      const added = newColCount - dims.colCount;
-      const cw = colWidths.value;
-      for (let i = 0; i < added; i++) cw.push(DEFAULT_COL_WIDTH);
-      dims.colCount = newColCount;
+      dims.colCount = Math.max(dims.colCount + EXTEND_COL_STEP, targetCol);
       grew = true;
     }
     if (targetRow >= dims.rowCount) {
-      const newRowCount = Math.max(dims.rowCount + EXTEND_ROW_STEP, targetRow);
-      const added = newRowCount - dims.rowCount;
-      const rh = rowHeights.value;
-      for (let i = 0; i < added; i++) rh.push(undefined);
-      dims.rowCount = newRowCount;
+      dims.rowCount = Math.max(dims.rowCount + EXTEND_ROW_STEP, targetRow);
       grew = true;
     }
     if (grew) state.scheduleRender?.();
@@ -2369,30 +2342,22 @@ export function createCoreState(
   }
 
   function setDims(newCol: number, newRow: number) {
-    let changed = false;
     const nc = Math.max(1, Math.floor(newCol));
     const nr = Math.max(1, Math.floor(newRow));
-    if (nc !== dims.colCount) {
-      if (nc > dims.colCount) {
-        const cw = colWidths.value;
-        for (let i = dims.colCount; i < nc; i++) cw.push(DEFAULT_COL_WIDTH);
-      } else {
-        colWidths.value = colWidths.value.slice(0, nc);
+    if (nc === dims.colCount && nr === dims.rowCount) return;
+    if (nc < dims.colCount) {
+      for (const key of Object.keys(colWidths.value)) {
+        if (Number(key) >= nc) delete colWidths.value[Number(key)];
       }
-      dims.colCount = nc;
-      changed = true;
     }
-    if (nr !== dims.rowCount) {
-      if (nr > dims.rowCount) {
-        const rh = rowHeights.value;
-        for (let i = dims.rowCount; i < nr; i++) rh.push(undefined);
-      } else {
-        rowHeights.value = rowHeights.value.slice(0, nr);
+    if (nr < dims.rowCount) {
+      for (const key of Object.keys(rowHeights.value)) {
+        if (Number(key) >= nr) delete rowHeights.value[Number(key)];
       }
-      dims.rowCount = nr;
-      changed = true;
     }
-    if (changed) state.scheduleRender?.();
+    dims.colCount = nc;
+    dims.rowCount = nr;
+    state.scheduleRender?.();
   }
 
   // ============ 组装 State ============
@@ -2417,6 +2382,7 @@ export function createCoreState(
     editValue,
     colWidths,
     rowHeights,
+    defaultRowHeight: AUTO_ROW_BASE,
     scrollX,
     scrollY,
 

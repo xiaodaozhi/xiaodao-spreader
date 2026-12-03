@@ -447,6 +447,14 @@ export interface SheetState {
   notes: Record<string, CellNote>;
 }
 
+/** 未设置尺寸的行列使用默认值，运行时只存储覆盖值。 */
+export type DimensionSizes = Partial<Record<number, number>>;
+
+export interface RuntimeSheetState extends Omit<SheetState, 'colWidths' | 'rowHeights'> {
+  colWidths: DimensionSizes;
+  rowHeights: DimensionSizes;
+}
+
 /** 视口区域：冻结窗格将画布划分为四个独立滚动区域 */
 export interface ViewportRegion {
   kind: 'corner' | 'rows' | 'columns' | 'body';
