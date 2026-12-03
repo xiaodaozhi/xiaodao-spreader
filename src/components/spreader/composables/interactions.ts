@@ -4,8 +4,8 @@
  * 公式栏、行高列宽面板、右键菜单、滚动条，以及查找 / 筛选等浮层入口的开关与锚定。
  */
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount, type Ref, type ComputedRef } from 'vue';
-import { HEADER_HEIGHT, HEADER_WIDTH, SB_SIZE, DEFAULT_COL_WIDTH, MIN_COL_WIDTH, MIN_ROW_HEIGHT, MAX_COL_WIDTH, MAX_ROW_HEIGHT, DEFAULT_FONT_FAMILY, FILL_HANDLE_SIZE, FILL_HANDLE_HIT_PADDING, DEFAULT_NOTE_AUTHOR, t } from '../core/constants';
-import { colToLabel, resolveSize, getCanvasXY, getFloatBounds } from '../core/utils';
+import { HEADER_HEIGHT, HEADER_WIDTH, ARROW_SIZE, DEFAULT_COL_WIDTH, MIN_COL_WIDTH, MIN_ROW_HEIGHT, MAX_COL_WIDTH, MAX_ROW_HEIGHT, DEFAULT_FONT_FAMILY, FILL_HANDLE_SIZE, FILL_HANDLE_HIT_PADDING, DEFAULT_NOTE_AUTHOR, t } from '../core/constants';
+import { colToLabel, getCanvasXY, getFloatBounds } from '../core/utils';
 import type { CoreState } from './core-state';
 import type { UndoStylesState } from './undo-styles';
 import { formatNumber, shouldAlignRightByDefault, NF_INVALID_VALUE, isFormatOverflowsToHashes, isInvalidDisplayValue } from '../core/number-format';
@@ -79,7 +79,7 @@ export interface InteractionsState {
   onFormulaBarFocus: () => void;
   onFormulaBarInput: (e: Event) => void;
   onFormulaBarKeydown: (e: KeyboardEvent) => void;
-  onFormulaBarBlur: () => void;
+  onFormulaBarBlur: (event: FocusEvent) => void;
   acceptFormulaBarEdit: () => void;      // 接受（✔/Enter/blur）：将 draft → s.editValue → commit → Cell.value
   cancelFormulaBarEdit: () => void;      // 取消（✖/Esc）：丢弃 draft，回到进入编辑前的单元格值
   insertFunctionIntoCell: (text: string) => void; // 插入函数对话框「插入」：将公式直接写入目标单元格（落盘）
@@ -199,7 +199,7 @@ export interface InteractionsState {
   onEditCompositionEnd: (e: CompositionEvent) => void;
   onEditKd: (e: KeyboardEvent) => void;
   onEditPaste: (e: ClipboardEvent) => void;
-  onEditBlur: () => void;
+  onEditBlur: (event: FocusEvent) => void;
 
   // 尺寸 / 生命周期
   applySize: () => void;
@@ -370,8 +370,8 @@ export function createInteractions(
     const { frozenRowsHeight, frozenColumnsWidth } = s.getFrozenMetrics();
     const bodyLeft = hw + frozenColumnsWidth;
     const bodyTop = hh + frozenRowsHeight;
-    const bodyWidth = Math.max(0, W - hw - SB_SIZE - frozenColumnsWidth);
-    const bodyHeight = Math.max(0, H - hh - SB_SIZE - frozenRowsHeight);
+    const bodyWidth = Math.max(0, W - hw - frozenColumnsWidth);
+    const bodyHeight = Math.max(0, H - hh - frozenRowsHeight);
     const frozenEC = Math.min(s.freeze.cols - 1, s.hitCol(Math.max(0, Math.min(s.totalWidth.value - 1, W - hw))));
     const frozenER = Math.min(s.freeze.rows - 1, s.hitRow(Math.max(0, Math.min(s.totalHeight.value - 1, H - hh))));
 
@@ -1291,8 +1291,8 @@ export function createInteractions(
     // 仅当有冻结区域时才绘制冻结单元格；无冻结区域时只绘制行列头
     const bodyLeft = hw + frozenColumnsWidth;
     const bodyTop = hh + frozenRowsHeight;
-    const bodyWidth = Math.max(0, W - hw - SB_SIZE - frozenColumnsWidth);
-    const bodyHeight = Math.max(0, H - hh - SB_SIZE - frozenRowsHeight);
+    const bodyWidth = Math.max(0, W - hw - frozenColumnsWidth);
+    const bodyHeight = Math.max(0, H - hh - frozenRowsHeight);
     const frozenEC = Math.min(s.freeze.cols - 1, s.hitCol(Math.max(0, Math.min(s.totalWidth.value - 1, W - hw))));
     const frozenER = Math.min(s.freeze.rows - 1, s.hitRow(Math.max(0, Math.min(s.totalHeight.value - 1, H - hh))));
     const bodySC = Math.max(s.freeze.cols, s.hitCol(frozenColumnsWidth + sx));
@@ -1812,7 +1812,8 @@ export function createInteractions(
    * - 对勾/叉号按钮本身在 spreader.vue 里已用 @mousedown.prevent 阻止 textarea 失焦，不会重复触发。
    * - 再叠加 acceptFormulaBarEdit 内部幂等锁 fbGate_committing 保证只提交一次。
    */
-  function onFormulaBarBlur() {
+  function onFormulaBarBlur(event: FocusEvent) {
+    if (event.relatedTarget instanceof Node && (event.currentTarget as HTMLElement).contains(event.relatedTarget)) return;
     acceptFormulaBarEdit();
   }
 
@@ -2806,30 +2807,33 @@ export function createInteractions(
 
   // ============ 滚动条 ============
   function gridVW() {
-    return Math.max(0, so.viewSize.w - hwOff() - SB_SIZE);
+    return Math.max(0, so.viewSize.w - hwOff());
   }
   function gridVH() {
-    return Math.max(0, so.viewSize.h - hhOff() - SB_SIZE);
+    return Math.max(0, so.viewSize.h - hhOff());
   }
-  const hScrollbarW = computed(() => Math.max(0, gridVW() - s.getFrozenMetrics().frozenColumnsWidth));
-  const vScrollbarH = computed(() => Math.max(0, gridVH() - s.getFrozenMetrics().frozenRowsHeight));
-  // 滚动条容器偏移：水平条左端、垂直条顶端需避开冻结区域
-  const hScrollbarLeft = computed(() => hwOff() + s.getFrozenMetrics().frozenColumnsWidth);
-  const vScrollbarTop = computed(() => hhOff() + s.getFrozenMetrics().frozenRowsHeight);
-  const hTrackW = computed(() => Math.max(0, hScrollbarW.value - 11 * 2));
-  const vTrackH = computed(() => Math.max(0, vScrollbarH.value - 11 * 2));
-  const hThumbW = computed(() => {
-    if (so.maxScrollX.value <= 0) return hTrackW.value;
-    return Math.max(24, (hScrollbarW.value / s.totalWidth.value) * hTrackW.value);
-  });
+  // 默认从冻结区末端起算；小视口内优先给两个箭头和可拖动的轨道留位置。
+  function railStart(viewport: number, header: number, frozen: number) {
+    return Math.min(header + frozen, Math.max(0, viewport - 2 * ARROW_SIZE - 48));
+  }
+  const hScrollbarLeft = computed(() => railStart(so.viewSize.w, hwOff(), s.getFrozenMetrics().frozenColumnsWidth));
+  const vScrollbarTop = computed(() => railStart(so.viewSize.h, hhOff(), s.getFrozenMetrics().frozenRowsHeight));
+  const hScrollbarW = computed(() => Math.max(0, so.viewSize.w - hScrollbarLeft.value));
+  const vScrollbarH = computed(() => Math.max(0, so.viewSize.h - vScrollbarTop.value));
+  const hTrackW = computed(() => Math.max(0, hScrollbarW.value - ARROW_SIZE * 2));
+  const vTrackH = computed(() => Math.max(0, vScrollbarH.value - ARROW_SIZE * 2));
+  function thumbSize(track: number, visible: number, maxScroll: number) {
+    if (maxScroll <= 0) return track;
+    return Math.max(Math.min(24, track / 2), track * visible / (visible + maxScroll));
+  }
+  const hThumbW = computed(() => thumbSize(hTrackW.value,
+    Math.max(0, gridVW() - s.getFrozenMetrics().frozenColumnsWidth), so.maxScrollX.value));
   const hThumbL = computed(() => {
     if (so.maxScrollX.value <= 0) return 0;
     return (s.scrollX.value / so.maxScrollX.value) * (hTrackW.value - hThumbW.value);
   });
-  const vThumbH = computed(() => {
-    if (so.maxScrollY.value <= 0) return vTrackH.value;
-    return Math.max(24, (vScrollbarH.value / s.totalHeight.value) * vTrackH.value);
-  });
+  const vThumbH = computed(() => thumbSize(vTrackH.value,
+    Math.max(0, gridVH() - s.getFrozenMetrics().frozenRowsHeight), so.maxScrollY.value));
   const vThumbT = computed(() => {
     if (so.maxScrollY.value <= 0) return 0;
     return (s.scrollY.value / so.maxScrollY.value) * (vTrackH.value - vThumbH.value);
@@ -2986,9 +2990,9 @@ export function createInteractions(
     const vw = so.viewSize.w, vh = so.viewSize.h;
     let dx = 0, dy = 0;
     if (x < hwOff() + EDGE) dx = -(hwOff() + EDGE - x);
-    else if (x > vw - SB_SIZE - EDGE) dx = x - (vw - SB_SIZE - EDGE);
+    else if (x > vw - EDGE) dx = x - (vw - EDGE);
     if (y < hhOff() + EDGE) dy = -(hhOff() + EDGE - y);
-    else if (y > vh - SB_SIZE - EDGE) dy = y - (vh - SB_SIZE - EDGE);
+    else if (y > vh - EDGE) dy = y - (vh - EDGE);
     if (dx !== 0 || dy !== 0) {
       autoScrollDir = { x: dx, y: dy };
       if (autoScrollRAF === null) startAutoScroll();
@@ -3954,7 +3958,8 @@ export function createInteractions(
     e.preventDefault();
     if (s.editable.value) void bm.pasteFromClipboard(e.clipboardData).then(scheduleRender);
   }
-  function onEditBlur() {
+  function onEditBlur(event: FocusEvent) {
+    if (event.relatedTarget === so.formulaBarRef.value) return;
     setTimeout(() => {
       // 出错警告弹窗打开期间：编辑框失焦不应再次触发提交（避免与弹窗决策重入）
       if (s.isValidationAlertOpen()) return;
@@ -3970,12 +3975,8 @@ export function createInteractions(
   function applySize() {
     const wr = so.wrapperRef.value?.getBoundingClientRect();
     if (wr) {
-      const pw = resolveSize(s.props.width);
-      const ph = resolveSize(s.props.height);
-      if (pw != null) so.viewSize.w = pw;
-      else so.viewSize.w = wr.width;
-      if (ph != null) so.viewSize.h = ph;
-      else so.viewSize.h = wr.height;
+      so.viewSize.w = wr.width;
+      so.viewSize.h = wr.height;
     }
     so.clampScroll(null, null);
     scheduleRender();
@@ -4070,12 +4071,9 @@ export function createInteractions(
     }
 
     onMounted(() => {
-      const pw = resolveSize(s.props.width);
-      const ph = resolveSize(s.props.height);
-      if (pw == null || ph == null) {
-        resizeObs = new ResizeObserver(() => applySize());
-        if (so.wrapperRef.value) resizeObs.observe(so.wrapperRef.value);
-      }
+      resizeObs = new ResizeObserver(applySize);
+      if (so.wrapperRef.value) resizeObs.observe(so.wrapperRef.value);
+      window.addEventListener('resize', applySize);
       window.addEventListener('resize', closeViewportOverlays);
       window.addEventListener('scroll', closeViewportOverlays, true);
       window.visualViewport?.addEventListener('resize', closeViewportOverlays);
@@ -4086,19 +4084,6 @@ export function createInteractions(
       });
       s.selectCell(0, 0);
       loadWorkbook(so.modelData.value);
-    });
-
-    watch(() => [s.props.width, s.props.height], () => {
-      const pw = resolveSize(s.props.width);
-      const ph = resolveSize(s.props.height);
-      if (pw != null && ph != null) {
-        resizeObs?.disconnect();
-        resizeObs = null;
-      } else if (!resizeObs && so.wrapperRef.value) {
-        resizeObs = new ResizeObserver(() => applySize());
-        resizeObs.observe(so.wrapperRef.value);
-      }
-      nextTick(() => applySize());
     });
 
     watch(() => s.props.theme, () => {
@@ -4123,6 +4108,7 @@ export function createInteractions(
 
     onBeforeUnmount(() => {
       resizeObs?.disconnect();
+      window.removeEventListener('resize', applySize);
       window.removeEventListener('resize', closeViewportOverlays);
       window.removeEventListener('scroll', closeViewportOverlays, true);
       window.visualViewport?.removeEventListener('resize', closeViewportOverlays);

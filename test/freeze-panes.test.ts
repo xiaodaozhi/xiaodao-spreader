@@ -4,7 +4,7 @@ import { ref, type Ref } from 'vue';
 import { createCoreState, type CoreState } from '../src/components/spreader/composables/core-state';
 import { createUndoStyles } from '../src/components/spreader/composables/undo-styles';
 import { createSheetsOps } from '../src/components/spreader/composables/sheets-ops';
-import { HEADER_WIDTH, HEADER_HEIGHT, SB_SIZE, DEFAULT_COL_WIDTH } from '../src/components/spreader/core/constants';
+import { HEADER_WIDTH, HEADER_HEIGHT, DEFAULT_COL_WIDTH } from '../src/components/spreader/core/constants';
 import type { SheetModelData, RuntimeSheetState } from '../src/components/spreader/core/types';
 
 // ============ 纯 core-state 测试辅助 ============
@@ -255,8 +255,8 @@ test('body 区域起点扣除冻结尺寸', () => {
   const frozenH = s.AUTO_ROW_BASE * 2;
   assert.equal(body.x, HEADER_WIDTH + frozenW);
   assert.equal(body.y, HEADER_HEIGHT + frozenH);
-  assert.equal(body.width, 800 - HEADER_WIDTH - SB_SIZE - frozenW);
-  assert.equal(body.height, 600 - HEADER_HEIGHT - SB_SIZE - frozenH);
+  assert.equal(body.width, 800 - HEADER_WIDTH - frozenW);
+  assert.equal(body.height, 600 - HEADER_HEIGHT - frozenH);
 });
 
 test('rows 区域随横向滚动，columns 区域随纵向滚动', () => {
@@ -442,12 +442,12 @@ test('scrollCellIntoView Body 单元格在可视左侧之外时向左滚动', ()
 test('scrollCellIntoView Body 单元格在可视右侧之外时向右滚动', () => {
   const s = freshState();
   s.setFreeze(0, 0);
-  // viewSize 800x600，body 可视宽 = 800 - HEADER_WIDTH - SB_SIZE = 737
+  // viewSize 800x600，body 可视宽 = 800 - HEADER_WIDTH = 748
   // 让 col 10 (logicalX=1000) 滚入：cx+cw=1100 > sx+737
   s.scrollX.value = 0;
   s.scrollCellIntoView(0, 10);
   // 期望 scrollX = cx + cw - gw = 1000 + 100 - 737 = 363
-  assert.equal(s.scrollX.value, 1000 + DEFAULT_COL_WIDTH - (800 - HEADER_WIDTH - SB_SIZE));
+  assert.equal(s.scrollX.value, 1000 + DEFAULT_COL_WIDTH - (800 - HEADER_WIDTH));
 });
 
 test('scrollCellIntoView Body 单元格已在可视区时不滚动', () => {

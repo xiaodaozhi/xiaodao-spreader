@@ -840,65 +840,13 @@ const gridDescription = computed(() => {
     />
 
     <!-- 编辑栏 -->
-    <div
-      class="formula-bar"
-      :class="{ 'formula-bar--expanded': interactions.formulaBarExpanded }"
-    >
+    <div class="formula-bar">
       <div class="formula-bar__cell-label">
         {{ interactions.activeCellLabel }}
       </div>
-      <div
-        v-if="props.editable"
-        class="formula-bar__buttons"
-      >
+      <div class="formula-bar__field" @focusout="interactions.onFormulaBarBlur">
         <button
-          type="button"
-          class="formula-bar__btn formula-bar__btn--cancel"
-          :title="t(coreState.locale, 'formulaBarCancel')"
-          :aria-label="t(coreState.locale, 'cancel')"
-          @mousedown.prevent
-          @click.stop="interactions.cancelFormulaBarEdit"
-        >
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 14 14"
-            aria-hidden="true"
-          >
-            <path
-              d="M3 3l8 8M11 3l-8 8"
-              fill="none"
-              stroke="#e53935"
-              stroke-width="1.8"
-              stroke-linecap="round"
-            />
-          </svg>
-        </button>
-        <button
-          type="button"
-          class="formula-bar__btn formula-bar__btn--accept"
-          :title="t(coreState.locale, 'formulaBarAccept')"
-          :aria-label="t(coreState.locale, 'accept')"
-          @mousedown.prevent
-          @click.stop="interactions.acceptFormulaBarEdit"
-        >
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 14 14"
-            aria-hidden="true"
-          >
-            <path
-              d="M2.5 7.5l3.5 3.5L12 3.5"
-              fill="none"
-              stroke="#2e7d32"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
-        </button>
-        <button
+          v-if="props.editable"
           type="button"
           class="formula-bar__btn formula-bar__btn--fx"
           :title="t(coreState.locale, 'insertFunctionTitle')"
@@ -921,115 +869,181 @@ const gridDescription = computed(() => {
             />
           </svg>
         </button>
+        <textarea
+          :ref="setFormulaBarRef"
+          class="formula-bar__input"
+          :class="{ 'formula-bar__input--expanded': interactions.formulaBarExpanded }"
+          :rows="interactions.formulaBarExpanded ? 3 : 1"
+          :value="interactions.formulaBarDisplay"
+          :aria-label="t(coreState.locale, 'formulaBarLabel')"
+          :readonly="!props.editable"
+          spellcheck="false"
+          @focus="interactions.onFormulaBarFocus"
+          @input="interactions.onFormulaBarInput"
+          @keydown="interactions.onFormulaBarKeydown"
+        />
+        <div v-if="props.editable" class="formula-bar__buttons" :class="{ 'is-editing': coreState.editingCell }">
+          <button
+            type="button"
+            class="formula-bar__btn formula-bar__btn--cancel"
+            :title="t(coreState.locale, 'formulaBarCancel')"
+            :aria-label="t(coreState.locale, 'cancel')"
+            @mousedown.prevent
+            @click.stop="interactions.cancelFormulaBarEdit"
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 14 14"
+              aria-hidden="true"
+            >
+              <path
+                d="M3 3l8 8M11 3l-8 8"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+              />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="formula-bar__btn formula-bar__btn--accept"
+            :title="t(coreState.locale, 'formulaBarAccept')"
+            :aria-label="t(coreState.locale, 'accept')"
+            @mousedown.prevent
+            @click.stop="interactions.acceptFormulaBarEdit"
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 14 14"
+              aria-hidden="true"
+            >
+              <path
+                d="M2.5 7.5l3.5 3.5L12 3.5"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+        </div>
+        <button
+          type="button"
+          class="formula-bar__toggle"
+          :aria-expanded="interactions.formulaBarExpanded"
+          :title="t(coreState.locale, interactions.formulaBarExpanded ? 'formulaBarCollapse' : 'formulaBarExpand')"
+          @mousedown.prevent
+          @click.stop="toggleFormulaBarExpanded"
+        >
+          <svg
+            v-if="!interactions.formulaBarExpanded"
+            width="12"
+            height="12"
+            viewBox="0 0 12 12"
+            aria-hidden="true"
+          ><path
+            d="M2 4l4 4 4-4"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          /></svg>
+          <svg
+            v-else
+            width="12"
+            height="12"
+            viewBox="0 0 12 12"
+            aria-hidden="true"
+          ><path
+            d="M2 8l4-4 4 4"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          /></svg>
+        </button>
       </div>
-      <textarea
-        :ref="setFormulaBarRef"
-        class="formula-bar__input"
-        :class="{ 'formula-bar__input--expanded': interactions.formulaBarExpanded }"
-        :rows="interactions.formulaBarExpanded ? 3 : 1"
-        :value="interactions.formulaBarDisplay"
-        :readonly="!props.editable"
-        spellcheck="false"
-        @focus="interactions.onFormulaBarFocus"
-        @input="interactions.onFormulaBarInput"
-        @keydown="interactions.onFormulaBarKeydown"
-        @blur="interactions.onFormulaBarBlur"
-      />
-      <button
-        type="button"
-        class="formula-bar__toggle"
-        :title="t(coreState.locale, interactions.formulaBarExpanded ? 'formulaBarCollapse' : 'formulaBarExpand')"
-        @mousedown.prevent
-        @click.stop="toggleFormulaBarExpanded"
-      >
-        <svg
-          v-if="!interactions.formulaBarExpanded"
-          width="12"
-          height="12"
-          viewBox="0 0 12 12"
-          aria-hidden="true"
-        ><path
-          d="M2 4l4 4 4-4"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        /></svg>
-        <svg
-          v-else
-          width="12"
-          height="12"
-          viewBox="0 0 12 12"
-          aria-hidden="true"
-        ><path
-          d="M2 8l4-4 4 4"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        /></svg>
-      </button>
     </div>
 
-    <div
-      :ref="setWrapperRef"
-      class="spreadsheet-wrapper"
-      role="grid"
-      :aria-label="t(coreState.locale, 'gridLabel')"
-      :aria-readonly="!props.editable"
-      :aria-rowcount="coreState.rowCount"
-      :aria-colcount="coreState.colCount"
-    >
-      <div class="sp-sr-only" role="row" :aria-rowindex="coreState.activeCell.row + 1">
-        <span role="gridcell" aria-selected="true" :aria-colindex="coreState.activeCell.col + 1" aria-live="polite">{{ gridDescription }}</span>
+    <div class="spreadsheet-surface" :style="{ '--sp-rail-size': SB_SIZE + 'px' }">
+      <div
+        :ref="setWrapperRef"
+        class="spreadsheet-wrapper"
+        role="grid"
+        :aria-label="t(coreState.locale, 'gridLabel')"
+        :aria-readonly="!props.editable"
+        :aria-rowcount="coreState.rowCount"
+        :aria-colcount="coreState.colCount"
+      >
+        <div class="sp-sr-only" role="row" :aria-rowindex="coreState.activeCell.row + 1">
+          <span role="gridcell" aria-selected="true" :aria-colindex="coreState.activeCell.col + 1" aria-live="polite">{{ gridDescription }}</span>
+        </div>
+        <canvas
+          :aria-label="gridDescription"
+          :ref="setCanvasRef"
+          class="grid-canvas"
+          tabindex="0"
+          @mousedown="interactions.onMouseDown"
+          @mousemove="interactions.onMouseMove"
+          @mouseup="interactions.onMouseUp"
+          @mouseleave="interactions.onMouseLeave"
+          @dblclick="interactions.onDblClick"
+          @paste="interactions.onEditPaste"
+          @wheel.prevent="interactions.onWheel"
+          @focus="sheetsOps.onCanvasFocus"
+          @keydown="interactions.onKeydown"
+          @contextmenu="interactions.onCanvasCtx"
+          @touchstart.prevent="interactions.onTouchStart"
+          @touchmove.prevent="interactions.onTouchMove"
+          @touchend="interactions.onTouchEnd"
+          @touchcancel="interactions.onTouchCancel"
+        />
+        <canvas
+          :ref="setFreezeCanvasRef"
+          class="grid-canvas grid-canvas--freeze"
+          aria-hidden="true"
+        />
+        <textarea
+          :ref="setEditInputRef"
+          class="cell-editor"
+          :aria-label="gridDescription"
+          :readonly="!props.editable"
+          :writingsuggestions="coreState.editingCell ? undefined : 'false'"
+          :value="coreState.editValue"
+          :style="interactions.editInputStyle"
+          @input="interactions.onEditInput"
+          @keydown="interactions.onEditKd"
+          @compositionstart="interactions.onEditCompositionStart"
+          @compositionend="interactions.onEditCompositionEnd"
+          @blur="interactions.onEditBlur"
+          @paste="interactions.onEditPaste"
+        />
+        <!-- 单元格批注浮层（view 查看已存批注 / edit 新建/编辑批注） -->
+        <NoteOverlay
+          v-if="interactions.noteUi && noteAnchor"
+          :anchor="noteAnchor"
+          :mode="interactions.noteUi.mode"
+          :note="noteCurrent"
+          :author="props.noteAuthor"
+          :locale="coreState.locale"
+          :placeholder="notePlaceholder"
+          :boundary-el="wrapperEl"
+          @save="(text: string) => interactionsRaw.saveNoteAt(interactions.noteUi!.row, interactions.noteUi!.col, text, props.noteAuthor)"
+          @delete="interactionsRaw.removeNoteAt(interactions.noteUi!.row, interactions.noteUi!.col)"
+          @close="interactionsRaw.closeNote()"
+        />
       </div>
-      <canvas
-        :aria-label="gridDescription"
-        :ref="setCanvasRef"
-        class="grid-canvas"
-        tabindex="0"
-        @mousedown="interactions.onMouseDown"
-        @mousemove="interactions.onMouseMove"
-        @mouseup="interactions.onMouseUp"
-        @mouseleave="interactions.onMouseLeave"
-        @dblclick="interactions.onDblClick"
-        @paste="interactions.onEditPaste"
-        @wheel.prevent="interactions.onWheel"
-        @focus="sheetsOps.onCanvasFocus"
-        @keydown="interactions.onKeydown"
-        @contextmenu="interactions.onCanvasCtx"
-        @touchstart.prevent="interactions.onTouchStart"
-        @touchmove.prevent="interactions.onTouchMove"
-        @touchend="interactions.onTouchEnd"
-        @touchcancel="interactions.onTouchCancel"
-      />
-      <canvas
-        :ref="setFreezeCanvasRef"
-        class="grid-canvas grid-canvas--freeze"
-        aria-hidden="true"
-      />
-      <textarea
-        :ref="setEditInputRef"
-        class="cell-editor"
-        :aria-label="gridDescription"
-        :readonly="!props.editable"
-        :writingsuggestions="coreState.editingCell ? undefined : 'false'"
-        :value="coreState.editValue"
-        :style="interactions.editInputStyle"
-        @input="interactions.onEditInput"
-        @keydown="interactions.onEditKd"
-        @compositionstart="interactions.onEditCompositionStart"
-        @compositionend="interactions.onEditCompositionEnd"
-        @blur="interactions.onEditBlur"
-        @paste="interactions.onEditPaste"
-      />
       <!-- 垂直滚动条 -->
       <div
         v-if="sheetsOps.maxScrollY > 0"
         class="v-scrollbar"
-        :style="{ top: interactions.vScrollbarTop + 'px', height: `calc(100% - ${interactions.vScrollbarTop + SB_SIZE}px)` }"
+        :style="{ marginTop: interactions.vScrollbarTop + 'px' }"
       >
         <button
           class="sb-btn sb-btn--up" :aria-label="t(coreState.locale, 'scrollUp')"
@@ -1058,7 +1072,7 @@ const gridDescription = computed(() => {
       <div
         v-if="sheetsOps.maxScrollX > 0"
         class="h-scrollbar"
-        :style="{ left: interactions.hScrollbarLeft + 'px', width: `calc(100% - ${interactions.hScrollbarLeft + SB_SIZE}px)` }"
+        :style="{ marginLeft: interactions.hScrollbarLeft + 'px' }"
       >
         <button
           class="sb-btn sb-btn--left" :aria-label="t(coreState.locale, 'scrollLeft')"
@@ -1086,20 +1100,6 @@ const gridDescription = computed(() => {
       <div
         v-if="sheetsOps.maxScrollX > 0 && sheetsOps.maxScrollY > 0"
         class="sb-corner"
-      />
-      <!-- 单元格批注浮层（view 查看已存批注 / edit 新建/编辑批注） -->
-      <NoteOverlay
-        v-if="interactions.noteUi && noteAnchor"
-        :anchor="noteAnchor"
-        :mode="interactions.noteUi.mode"
-        :note="noteCurrent"
-        :author="props.noteAuthor"
-        :locale="coreState.locale"
-        :placeholder="notePlaceholder"
-        :boundary-el="wrapperEl"
-        @save="(text: string) => interactionsRaw.saveNoteAt(interactions.noteUi!.row, interactions.noteUi!.col, text, props.noteAuthor)"
-        @delete="interactionsRaw.removeNoteAt(interactions.noteUi!.row, interactions.noteUi!.col)"
-        @close="interactionsRaw.closeNote()"
       />
     </div>
 
@@ -1382,44 +1382,43 @@ const gridDescription = computed(() => {
 </template>
 
 <style scoped>
-.spreadsheet-outer { flex: 1; display: flex; flex-direction: column; overflow: hidden; height: 100%; min-height: 400px; width: 100%; }
-.formula-bar { display: flex; align-items: flex-start; min-height: 36px; padding: 0; gap: 0; }
-.formula-bar--expanded { min-height: 72px; }
-.formula-bar__cell-label { width: 48px; min-width: 48px; height: 28px; line-height: 28px; margin-top: 4px; text-align: center; font-size: 12px; font-weight: 600; color: var(--sp-formula-bar-label-color); background: var(--sp-formula-bar-label-bg); border: 1px solid var(--sp-formula-bar-label-border); border-radius: 2px; user-select: none; }
-.formula-bar__buttons { display: inline-flex; align-items: stretch; margin-top: 4px; margin-left: 6px; height: 28px; border: 1px solid var(--sp-formula-bar-input-border); border-radius: 2px; overflow: hidden; background: var(--sp-formula-bar-input-bg); }
-.formula-bar__btn { width: 22px; height: 28px; border: none; border-radius: 0; background: transparent; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; padding: 0; user-select: none; color: inherit; }
-.formula-bar__btn + .formula-bar__btn { border-left: 1px solid var(--sp-formula-bar-input-border); }
-.formula-bar__btn:hover { background: var(--sp-scroll-btn-hover-bg, #d0d0d0); }
-/* 确认/取消按钮 hover：语义色半透明叠加，明暗主题均可见（弃用浅色专属的 #fdecea / #e8f5e9 淡底） */
-.formula-bar__btn--cancel:hover { color: #e53935; background: rgba(229, 57, 53, 0.16); }
-.formula-bar__btn--accept:hover { color: #2e7d32; background: rgba(46, 125, 50, 0.16); }
-.formula-bar__fx-icon {
-  display: block;
-  width: 16px;
-  height: 16px;
-  color: var(--sp-formula-bar-input-color, #333);
-  user-select: none;
+/* 组件独立使用时也按外边框计量，不依赖宿主页面的全局 reset。 */
+.spreadsheet-outer { container: spreader / inline-size; flex: 1; display: flex; flex-direction: column; overflow: hidden; height: 100%; min-height: 0; min-width: 0; width: 100%; box-sizing: border-box; background: var(--sp-toolbar-bg); }
+.formula-bar { display: flex; align-items: flex-start; gap: 8px; flex: none; padding: 2px var(--sp-chrome-inset) 6px; background: var(--sp-formula-bar-bg); }
+.formula-bar__cell-label, .formula-bar__field { box-sizing: border-box; border: 1px solid var(--sp-formula-bar-input-border); border-radius: 5px; }
+.formula-bar__cell-label { flex: 0 0 auto; min-width: 52px; max-width: 30%; padding: 0 5px; height: 30px; line-height: 28px; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--sp-formula-bar-label-color); background: var(--sp-formula-bar-label-bg); user-select: none; }
+.formula-bar__field { flex: 1; min-width: 0; display: flex; align-items: flex-start; padding: 0 2px; color: var(--sp-formula-bar-input-color); background: var(--sp-formula-bar-input-bg); }
+.formula-bar__field:focus-within { border-color: var(--sp-formula-bar-input-focus-border); }
+.formula-bar__buttons { display: flex; visibility: hidden; }
+.formula-bar__buttons.is-editing { visibility: visible; }
+.formula-bar__btn, .formula-bar__toggle { box-sizing: border-box; flex: 0 0 24px; width: 24px; height: 28px; padding: 0; border: none; border-radius: 4px; background: transparent; color: var(--sp-toolbar-text-secondary); display: grid; place-items: center; cursor: pointer; }
+.formula-bar__btn:hover, .formula-bar__toggle:hover { background: var(--sp-toolbar-btn-hover-bg); color: var(--sp-toolbar-btn-color); }
+.formula-bar__btn--cancel:hover { color: var(--sp-formula-cancel); }
+.formula-bar__btn--accept:hover { color: var(--sp-formula-accept); }
+.formula-bar__input { flex: 1; min-width: 0; box-sizing: border-box; height: 28px; line-height: 20px; border: none; outline: none; margin: 0; padding: 4px; font-size: 13px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; color: inherit; background: transparent; resize: none; overflow: hidden; }
+.formula-bar__input--expanded { height: 68px; overflow: auto; }
+@container spreader (max-width: 220px) {
+  .formula-bar { gap: 4px; padding-inline: 6px; }
+  .formula-bar__cell-label { min-width: 36px; max-width: 44px; }
+  .formula-bar__field { display: grid; grid-template-columns: auto minmax(0, 1fr) 24px; }
+  .formula-bar__input { grid-column: 2; grid-row: 1; width: 100%; }
+  .formula-bar__toggle { grid-column: 3; grid-row: 1; }
+  .formula-bar__buttons { display: none; }
+  .formula-bar__buttons.is-editing { display: flex; grid-row: 2; grid-column: 1 / -1; justify-self: end; }
 }
-/* fx 按钮 hover：蓝色强调（背景 + 图标变色），补齐此前仅靠 var 且 dark 下近乎不可见的问题 */
-.formula-bar__btn--fx:hover { background: rgba(0, 120, 215, 0.12); }
-.formula-bar__btn--fx:hover .formula-bar__fx-icon { color: var(--sp-toolbar-btn-active-color, #0078d7); }
-.formula-bar__input { flex: 1; min-height: 28px; height: 28px; line-height: 20px; margin-top: 4px; border: 1px solid var(--sp-formula-bar-input-border); border-radius: 2px; outline: none; padding: 3px 6px; margin-left: 4px; font-size: 13px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; color: var(--sp-formula-bar-input-color); background: var(--sp-formula-bar-input-bg); resize: none; overflow: hidden; box-sizing: border-box; }
-.formula-bar__input--expanded { height: 68px; overflow: auto; margin-bottom: 4px; }
-.formula-bar__input:focus { border-color: var(--sp-formula-bar-input-focus-border); box-shadow: 0 0 0 1px var(--sp-formula-bar-input-focus-shadow); }
-.formula-bar__toggle { width: 22px; min-width: 22px; height: 28px; margin-top: 4px; margin-left: 2px; border: 1px solid var(--sp-formula-bar-input-border); border-radius: 2px; background: var(--sp-formula-bar-input-bg); color: var(--sp-formula-bar-input-color); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; padding: 0; user-select: none; }
-/* 输入框展开 / 折叠按钮 hover：边框高亮 + 图标变色（明暗主题可见） */
-.formula-bar__toggle:hover { border-color: var(--sp-formula-bar-input-focus-border); color: var(--sp-toolbar-btn-active-color, #0078d7); background: rgba(0, 120, 215, 0.1); }
-.spreadsheet-wrapper { flex: 1; position: relative; overflow: hidden; background: var(--sp-wrapper-bg); }
+/* 工具栏、公式栏和标签共 113px。宿主未指定高度时给出 400px 初始视图，有约束时网格可以收缩。 */
+.spreadsheet-surface { flex: 1 1 287px; min-height: 0; min-width: 0; display: grid; grid-template: minmax(0, 1fr) var(--sp-rail-size) / minmax(0, 1fr) var(--sp-rail-size); background: var(--sp-scroll-btn-bg); }
+.spreadsheet-wrapper { grid-area: 1 / 1; position: relative; overflow: clip; isolation: isolate; background: var(--sp-wrapper-bg); }
 .grid-canvas { position: absolute; top: 0; left: 0; display: block; outline: none; cursor: cell; }
 .grid-canvas--freeze { pointer-events: none; z-index: 1; }
 .grid-canvas:not(.grid-canvas--freeze) { z-index: 0; }
 .sp-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.spreadsheet-wrapper:focus-within { outline: 2px solid var(--sp-active-cell-border, #3478ca); outline-offset: -2px; }
-.grid-canvas:focus-visible { outline: 2px solid var(--sp-active-cell-border, #3478ca); outline-offset: -2px; }
-.v-scrollbar { position: absolute; right: 0; top: 0; width: 11px; height: calc(100% - 11px); display: flex; flex-direction: column; background: var(--sp-wrapper-bg); z-index: 3; }
-.h-scrollbar { position: absolute; left: 0; bottom: 0; height: 11px; width: calc(100% - 11px); display: flex; background: var(--sp-wrapper-bg); z-index: 3; }
-.sb-corner { position: absolute; right: 0; bottom: 0; width: 11px; height: 11px; background: var(--sp-wrapper-bg); z-index: 3; }
-.sb-btn { width: 11px; height: 11px; min-width: 11px; min-height: 11px; border: none; background: var(--sp-scroll-btn-bg, #e8e8e8); display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; user-select: none; }
+.grid-canvas:focus-visible { outline: 2px solid var(--sp-formula-bar-input-focus-border); outline-offset: -2px; }
+.v-scrollbar, .h-scrollbar { display: flex; overflow: hidden; min-width: 0; min-height: 0; background: var(--sp-scroll-track-bg); }
+.v-scrollbar { grid-area: 1 / 2; flex-direction: column; }
+.h-scrollbar { grid-area: 2 / 1; }
+.sb-corner { grid-area: 2 / 2; background: var(--sp-scroll-btn-bg); }
+.sb-btn { box-sizing: border-box; flex: 0 1 var(--sp-rail-size); min-width: 0; min-height: 0; padding: 0; border: none; background: transparent; display: grid; place-items: center; cursor: pointer; }
 .sb-btn:hover { background: var(--sp-scroll-btn-hover-bg, #d0d0d0); }
 .sb-btn:active { background: var(--sp-scroll-btn-active-bg, #c0c0c0); }
 .sb-arrow { display: block; width: 0; height: 0; }
@@ -1427,13 +1426,11 @@ const gridDescription = computed(() => {
 .sb-arrow--down { border-left: 3px solid transparent; border-right: 3px solid transparent; border-top: 4px solid var(--sp-scroll-btn-color, #666); }
 .sb-arrow--left { border-top: 3px solid transparent; border-bottom: 3px solid transparent; border-right: 4px solid var(--sp-scroll-btn-color, #666); }
 .sb-arrow--right { border-top: 3px solid transparent; border-bottom: 3px solid transparent; border-left: 4px solid var(--sp-scroll-btn-color, #666); }
-.sb-track { flex: 1; position: relative; background: var(--sp-scroll-track-bg, rgba(0,0,0,0.06)); }
-.sb-track--v { width: 11px; }
-.sb-track--h { height: 11px; }
-.sb-thumb { position: absolute; border-radius: 3px; background: var(--sp-scroll-thumb); cursor: default; }
+.sb-track { flex: 1; min-width: 0; min-height: 0; position: relative; }
+.sb-thumb { position: absolute; border-radius: 8px; background: var(--sp-scroll-thumb); cursor: default; }
 .sb-thumb:hover { background: var(--sp-scroll-thumb-hover); }
-.sb-thumb--v { left: 1px; right: 1px; min-height: 16px; }
-.sb-thumb--h { top: 1px; bottom: 1px; min-width: 16px; }
+.sb-thumb--v { left: 2px; right: 2px; }
+.sb-thumb--h { top: 2px; bottom: 2px; }
 .cell-editor { position: absolute; border: 2px solid var(--sp-cell-editor-border); outline: none; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; font-size: 13px; color: var(--sp-cell-editor-color); background: var(--sp-cell-editor-bg); box-shadow: 0 0 0 1px var(--sp-cell-editor-shadow); z-index: 10; box-sizing: border-box; min-width: 0; overflow: hidden; padding: 0; margin: 0; -webkit-appearance: none; appearance: none; resize: none; white-space: pre-wrap; word-break: break-all; }
 </style>
 

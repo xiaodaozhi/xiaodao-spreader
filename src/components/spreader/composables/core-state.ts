@@ -5,7 +5,7 @@
  * 公式与数据校验等原子操作入口。
  */
 import { ref, reactive, computed, watchEffect, shallowRef, type ComputedRef, type Ref } from 'vue';
-import { HEADER_HEIGHT, HEADER_WIDTH, SB_SIZE, DEFAULT_COL_WIDTH, MAX_ROW_HEIGHT, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, t } from '../core/constants';
+import { HEADER_HEIGHT, HEADER_WIDTH, DEFAULT_COL_WIDTH, MAX_ROW_HEIGHT, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, t } from '../core/constants';
 import { FormulaDeps, clearEvalCache, computeCellValue, parseFormulaRefs } from '../core/formula';
 import { formatNumber, isGeneralFormat, parseDateTimeInput, parseNumericText } from '../core/number-format';
 import { applyAutoFillPlan, validateMergeCompatibility } from '../core/autofill';
@@ -2116,8 +2116,8 @@ export function createCoreState(
     const gY = outlineGapY();
     const bodyLeft = HEADER_WIDTH + gX + frozenColumnsWidth;
     const bodyTop = HEADER_HEIGHT + gY + frozenRowsHeight;
-    const bodyWidth = Math.max(0, viewSizeProxy.w - HEADER_WIDTH - gX - SB_SIZE - frozenColumnsWidth);
-    const bodyHeight = Math.max(0, viewSizeProxy.h - HEADER_HEIGHT - gY - SB_SIZE - frozenRowsHeight);
+    const bodyWidth = Math.max(0, viewSizeProxy.w - HEADER_WIDTH - gX - frozenColumnsWidth);
+    const bodyHeight = Math.max(0, viewSizeProxy.h - HEADER_HEIGHT - gY - frozenRowsHeight);
     const regions: ViewportRegion[] = [];
     if (frozenRowsHeight > 0 && frozenColumnsWidth > 0) {
       regions.push({
@@ -2184,8 +2184,8 @@ export function createCoreState(
   function scrollCellIntoView(row: number, col: number) {
     if (isCellFrozen(row, col)) return;
     const { frozenColumnsWidth, frozenRowsHeight } = getFrozenMetrics();
-    const gw = Math.max(0, viewSizeProxy.w - HEADER_WIDTH - outlineGapX() - SB_SIZE - frozenColumnsWidth);
-    const gh = Math.max(0, viewSizeProxy.h - HEADER_HEIGHT - outlineGapY() - SB_SIZE - frozenRowsHeight);
+    const gw = Math.max(0, viewSizeProxy.w - HEADER_WIDTH - outlineGapX() - frozenColumnsWidth);
+    const gh = Math.max(0, viewSizeProxy.h - HEADER_HEIGHT - outlineGapY() - frozenRowsHeight);
     const cP = colPositions.value;
     const rP = rowPositions.value;
     // body-relative 逻辑坐标：扣掉冻结区域尺寸

@@ -34,10 +34,24 @@ const emit = defineEmits<{
 // ============ 工作表列表菜单 ============
 const VISIBLE_COUNT = 8;
 const listBtnRef = ref<HTMLButtonElement | null>(null);
+const tabStrip = ref<HTMLElement | null>(null);
+let stripObserver: ResizeObserver | undefined;
+
+function revealActiveTab() {
+  const strip = tabStrip.value;
+  const tab = strip?.querySelector<HTMLElement>('.tab-item--active');
+  if (!strip || !tab) return;
+  const left = tab.offsetLeft;
+  const right = left + tab.offsetWidth;
+  if (left < strip.scrollLeft) strip.scrollLeft = left;
+  else if (right > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = right - strip.clientWidth;
+}
+
+watch(() => [props.activeSheetIndex, props.sheets.length], revealActiveTab, { flush: 'post' });
 const listMenuOpen = ref(false);
 const viewStart = ref(0);
 // 用 bottom 定位，菜单底部对齐按钮顶部，自然向上生长
-const listMenuPos = ref<{ left: number; bottom: number }>({ left: 0, bottom: 0 });
+const listMenuPos = ref({ left: 0, bottom: 0, width: 260 });
 const listRef = ref<HTMLDivElement | null>(null);
 
 const vc = computed(() => Math.min(VISIBLE_COUNT, props.sheets.length));
@@ -68,8 +82,10 @@ function toggleListMenu() {
   if (!el) return;
   const r = el.getBoundingClientRect();
   const b = getFloatBounds(props.boundaryEl);
+  const left = Math.max(b.left, r.left);
   listMenuPos.value = {
-    left: Math.max(b.left, r.left),
+    left,
+    width: Math.max(0, b.right - left),
     // CSS bottom 以视口底边为基准：菜单底边锚定按钮顶部上方 4px，自然向上生长。
     // 不能用 b.bottom：它是 wrapper 底边的 clientY 坐标，而 wrapper 底边在 tabbar
     // 之上，误用会把菜单底边推到视口最底，整体盖住 tabbar 与本按钮。
@@ -242,6 +258,11 @@ watch(listMenuOpen, (v) => {
 });
 
 onMounted(() => {
+  stripObserver = new ResizeObserver(() => {
+    revealActiveTab();
+    closeListMenu();
+  });
+  if (tabStrip.value) stripObserver.observe(tabStrip.value);
   document.addEventListener('pointerdown', onDocPointerdown);
   document.addEventListener('keydown', onDocKeydown);
   window.addEventListener('resize', closeListMenu);
@@ -251,6 +272,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  stripObserver?.disconnect();
   if (tTabTimer !== null) clearTimeout(tTabTimer);
   if (tBarTimer !== null) clearTimeout(tBarTimer);
   document.removeEventListener('pointerdown', onDocPointerdown);
@@ -284,7 +306,7 @@ onBeforeUnmount(() => {
         fill="currentColor"
       ><path d="M128 256h768a32 32 0 0 0 0-64H128a32 32 0 0 0 0 64z m0 256h768a32 32 0 0 0 0-64H128a32 32 0 0 0 0 64z m0 256h768a32 32 0 0 0 0-64H128a32 32 0 0 0 0 64z" /></svg>
     </button>
-    <div class="tab-list">
+    <div ref="tabStrip" class="tab-list">
       <template
         v-for="(s, i) in sheets"
         :key="s.id"
@@ -292,6 +314,8 @@ onBeforeUnmount(() => {
         <div
           class="tab-item"
           :class="{ 'tab-item--active': i === activeSheetIndex }"
+          :title="s.name"
+          :aria-current="i === activeSheetIndex ? 'page' : undefined"
           @click="onTabClickEmit(i)"
           @dblclick.prevent="emit('tab-dblclick', i)"
           @contextmenu="emit('tab-contextmenu', { ev: $event, i: i })"
@@ -323,14 +347,14 @@ onBeforeUnmount(() => {
       :title="t(locale, 'addSheet')"
       @click="emit('add-sheet')"
     >
-      +
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
     </button>
     <Teleport to="body">
       <Transition name="menu-pop">
         <div
           v-if="listMenuOpen"
           class="tab-list-menu sp-spreader-overlay"
-          :style="{ left: listMenuPos.left + 'px', bottom: listMenuPos.bottom + 'px' }"
+          :style="{ left: listMenuPos.left + 'px', bottom: listMenuPos.bottom + 'px', '--sp-menu-width': listMenuPos.width + 'px' }"
           :class="{ dark: spTheme === 'dark' }"
           @mousedown.prevent
         >
@@ -397,26 +421,25 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.tab-bar { display: flex; align-items: stretch; height: 30px; min-height: 30px; background: var(--sp-tab-bar-bg); border-top: 1px solid var(--sp-tab-bar-border); user-select: none; -webkit-touch-callout: none; }
-.tab-list { display: flex; align-items: flex-start; flex: 1; overflow: hidden; gap: 1px; padding: 0 1px; }
-.tab-item { display: flex; align-items: center; height: 28px; min-width: 0; max-width: 120px; padding: 0 10px; cursor: pointer; border: 1px solid var(--sp-tab-inactive-border); background: var(--sp-tab-inactive-bg); color: var(--sp-tab-inactive-color); font-size: 14px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; white-space: nowrap; transition: background 0.1s; -webkit-touch-callout: none; }
+.tab-bar { display: flex; align-items: center; gap: 4px; flex: none; min-width: 0; box-sizing: border-box; padding: 4px var(--sp-chrome-inset); background: var(--sp-tab-bar-bg); border-top: 1px solid var(--sp-tab-bar-border); user-select: none; -webkit-touch-callout: none; }
+.tab-list { position: relative; display: flex; flex: 0 1 auto; gap: 3px; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.tab-list::-webkit-scrollbar { display: none; }
+.tab-item { box-sizing: border-box; flex: none; display: flex; align-items: center; height: 28px; max-width: 140px; padding: 0 10px; border-radius: 5px; cursor: pointer; background: var(--sp-tab-inactive-bg); color: var(--sp-tab-inactive-color); font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; white-space: nowrap; }
 .tab-item:hover { background: var(--sp-tab-hover-bg); }
-.tab-item--active { height: 28px; background: var(--sp-tab-active-bg); color: var(--sp-tab-active-color); border-color: var(--sp-tab-active-bg) var(--sp-tab-bar-border) var(--sp-tab-bar-border); border-top: 2px solid var(--sp-tab-active-border); }
-.tab-item--active:hover { background: var(--sp-tab-active-bg); }
-.tab-item__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tab-rename-input { width: 100%; height: 18px; border: none; border-radius: 0; outline: none; padding: 0; font-size: 14px; font-family: inherit; background: var(--sp-tab-active-bg); color: var(--sp-tab-active-color); box-sizing: border-box; }
-.tab-bar__list-btn { display: flex; align-items: center; justify-content: center; width: 24px; min-width: 24px; height: 24px; margin: 0 2px 3px 3px; border: none; background: transparent; color: var(--sp-tab-add-btn-color); cursor: pointer; padding: 0; align-self: flex-end; }
-.tab-bar__list-btn:hover, .tab-bar__list-btn--active { background: var(--sp-tab-add-btn-hover-bg); }
+.tab-item--active, .tab-item--active:hover { background: var(--sp-tab-active-bg); color: var(--sp-tab-active-color); font-weight: 600; }
+.tab-item__name { overflow: hidden; text-overflow: ellipsis; }
+.tab-rename-input { width: 100px; border: none; padding: 0; font: inherit; background: transparent; color: inherit; }
+.tab-bar__list-btn, .tab-bar__add-btn { box-sizing: border-box; display: grid; place-items: center; flex: 0 0 28px; height: 28px; border: none; border-radius: 5px; background: transparent; color: var(--sp-tab-add-btn-color); cursor: pointer; padding: 0; }
+.tab-bar__list-btn:hover, .tab-bar__list-btn--active, .tab-bar__add-btn:hover { background: var(--sp-tab-add-btn-hover-bg); }
 .tab-bar__list-btn svg { width: 14px; height: 14px; }
-.tab-bar__add-btn { display: flex; align-items: center; justify-content: center; width: 24px; min-width: 24px; height: 24px; margin: 0 4px 3px 3px; border: none; background: transparent; color: var(--sp-tab-add-btn-color); font-size: 16px; line-height: 22px; text-align: center; cursor: pointer; padding: 0; align-self: flex-end; }
-.tab-bar__add-btn:hover { background: var(--sp-tab-add-btn-hover-bg); }
 .tab-bar__add-btn--disabled { color: var(--sp-toolbar-btn-disabled-color, #bbb); cursor: default; }
 .tab-bar__add-btn--disabled:hover { background: transparent; }
 </style>
 
 <style>
 /* 非 scoped：菜单 teleport 到 body，需全局样式 */
-.tab-list-menu { position: fixed; display: flex; flex-direction: column; background: var(--sp-toolbar-bg, #fff); border: 1px solid var(--sp-toolbar-border, #d8d8d8); border-radius: 4px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12); padding: 4px; z-index: 1000; transform-origin: bottom left; min-width: 140px; max-width: 260px; box-sizing: border-box; }
+.tab-list-menu.menu-pop-leave-active { pointer-events: none; }
+.tab-list-menu { position: fixed; display: flex; flex-direction: column; background: var(--sp-toolbar-bg, #fff); border: 1px solid var(--sp-toolbar-border, #d8d8d8); border-radius: 4px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12); padding: 4px; z-index: 1000; transform-origin: bottom left; min-width: min(140px, var(--sp-menu-width)); max-width: min(260px, var(--sp-menu-width)); box-sizing: border-box; }
 .tab-list-menu__nav { display: flex; align-items: center; justify-content: center; height: 15px; min-height: 15px; border: none; background: transparent; color: var(--sp-toolbar-btn-color, #666); cursor: pointer; padding: 0; border-radius: 3px; }
 .tab-list-menu__nav:hover:not(:disabled) { background: var(--sp-toolbar-btn-hover-bg, #eef3f9); }
 .tab-list-menu__nav:disabled { color: var(--sp-toolbar-btn-disabled-color, #ccc); cursor: default; }

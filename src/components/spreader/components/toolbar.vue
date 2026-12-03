@@ -68,9 +68,7 @@ const overflowKeyVersion = ref(0);
 const overflowCanUp = ref(false);
 const overflowCanDown = ref(false);
 
-const GAP = 2;     // .toolbar 的列间距
-const PAD = 6;     // .toolbar 左右内边距
-const MORE_W = 34; // 「更多」按钮预留宽度
+const MORE_W = 30; // .toolbar-more 的外宽
 const naturalWidths = new Map<string, number>();
 
 const hasOverflow = computed(() => overflowKeys.value.size > 0);
@@ -90,21 +88,13 @@ function teleportDisabled(key: string): boolean {
   return !isOverflow(key);
 }
 
-function hasZeroWidth(): boolean {
-  for (const k of TOOL_KEYS) {
-    const w = naturalWidths.get(k);
-    if (w === undefined || w === 0) return true;
-  }
-  return false;
-}
-
 function measureNaturalWidths() {
   if (!rootEl.value) return;
   const els = rootEl.value.querySelectorAll<HTMLElement>('.tb-item');
   els.forEach((el) => {
     const key = el.dataset.key;
     if (!key) return;
-    const w = el.offsetWidth;
+    const w = el.getBoundingClientRect().width;
     // 已溢出的项被 Teleport 到 display:none 的菜单里，offsetWidth 为 0，
     // 不能用 0 覆盖之前测到的真实宽度，否则会误判
     if (w > 0) naturalWidths.set(key, w);
@@ -142,25 +132,28 @@ function scheduleRecompute() {
 
 function recompute() {
   if (!rootEl.value) return;
-  const contentW = rootEl.value.clientWidth - PAD * 2;
+  const toolbar = rootEl.value;
+  const css = getComputedStyle(toolbar);
+  const gap = parseFloat(css.columnGap);
+  const contentW = toolbar.getBoundingClientRect().width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
   // 布局尚未就绪（clientWidth 为 0）→ 下一帧重试，避免误把全部工具项判为溢出
   if (contentW <= 0) {
     scheduleRecompute();
     return;
   }
   recomputeTries = 0;
-  if (naturalWidths.size === 0 || hasZeroWidth()) measureNaturalWidths();
+  measureNaturalWidths();
 
   let total = 0;
-  for (const k of TOOL_KEYS) total += (naturalWidths.get(k) ?? 0) + GAP;
+  for (const k of TOOL_KEYS) total += (naturalWidths.get(k) ?? 0) + gap;
 
   const next = new Set<string>();
-  if (total > contentW) {
-    const avail = contentW - MORE_W - GAP;
+  if (total - gap > contentW) {
+    const avail = contentW - MORE_W - gap;
     let used = 0;
     for (let i = 0; i < TOOL_KEYS.length; i++) {
       const k = TOOL_KEYS[i]!;
-      const w = (naturalWidths.get(k) ?? 0) + GAP;
+      const w = (naturalWidths.get(k) ?? 0) + gap;
       if (used + w > avail) {
         for (let j = i; j < TOOL_KEYS.length; j++) next.add(TOOL_KEYS[j]!);
         break;
@@ -197,11 +190,14 @@ const menuStyle = computed(() => {
   const top = menuHeight > 0
     ? Math.max(lower, Math.min(b.bottom - menuHeight - 8, idealTop))
     : idealTop;
+  const rightEdge = Math.min(rect.right, b.right);
   return {
     ...props.themeVars,
     position: 'fixed' as const,
     top: `${top}px`,
-    right: `${cssRightFromX(Math.min(rect.right, b.right))}px`,
+    right: `${cssRightFromX(rightEdge)}px`,
+    '--sp-menu-width': `${Math.max(0, rightEdge - b.left)}px`,
+    maxHeight: `${Math.max(0, b.bottom - top)}px`,
   };
 });
 
@@ -289,9 +285,7 @@ onMounted(() => {
   scheduleRecompute();
   if (rootEl.value) {
     ro = new ResizeObserver(() => {
-      if (overflowOpen.value) {
-        return;
-      }
+      scheduleMenuPositionUpdate();
       scheduleRecompute();
     });
     ro.observe(rootEl.value);
@@ -1670,7 +1664,7 @@ const freezeOptions = computed<FontOption[]>(() => {
 </template>
 
 <style scoped>
-.toolbar { position: relative; display: flex; align-items: center; height: 32px; min-height: 32px; gap: 2px; padding: 0 6px; background: var(--sp-toolbar-bg); border-bottom: 1px solid var(--sp-toolbar-border); user-select: none; }
+.toolbar { position: relative; display: flex; align-items: center; box-sizing: border-box; flex: none; min-width: 0; height: 38px; gap: 2px; padding: 0 var(--sp-chrome-inset); background: var(--sp-toolbar-bg); user-select: none; }
 /* 初始化时先隐藏内容（opacity，不影响尺寸测量），等溢出计算完成后淡入，避免窄屏先全显示再闪现溢出按钮 */
 /* 初始化时先淡入（both 保证结束时停在 opacity:1），避免窄屏先全显示再闪现溢出按钮。
    关键：纯 CSS animation，绝不依赖 JS 测量的 toolbar--ready：无论 overflow 测量成功与否、甚至
@@ -1682,7 +1676,8 @@ const freezeOptions = computed<FontOption[]>(() => {
    这里仅用 pointer-events 兜底 SpDropdown/ColorPicker 等无 disabled prop 的组件，
    查看类（冻结、查找）用 .ro-keep 豁免 */
 .toolbar--readonly .tb-item:not(.ro-keep) { pointer-events: none; }
-.toolbar-sep { width: 1px; height: 18px; margin: 0 4px; background: var(--sp-toolbar-border); }
+.toolbar-sep { width: 1px; height: 14px; margin: 0 4px; background: var(--sp-toolbar-border); }
+.toolbar > .tb-item:has(+ .toolbar-more) .toolbar-sep { visibility: hidden; }
 .toolbar-font, .toolbar-number-format, .toolbar-align, .toolbar-freeze { flex: 0 0 auto; }
 .toolbar-font-size, .toolbar-number-format-group { display: inline-flex; align-items: center; gap: 0; height: 26px; position: relative; }
 .toolbar-font-size__input { width: 36px; height: 26px; border: 1px solid transparent; border-right: none; border-radius: 3px 0 0 3px; background: transparent; color: var(--sp-toolbar-btn-color); font-size: 12px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; text-align: left; padding: 0 5px; outline: none; box-sizing: border-box; appearance: none; -moz-appearance: textfield; }
@@ -1699,7 +1694,7 @@ const freezeOptions = computed<FontOption[]>(() => {
 .toolbar-btn { display: flex; align-items: center; justify-content: center; width: 30px; height: 26px; border: none; border-radius: 3px; background: transparent; color: var(--sp-toolbar-btn-color); cursor: pointer; padding: 0; }
 .toolbar-btn:hover:not(:disabled) { background: var(--sp-toolbar-btn-hover-bg); }
 .toolbar-btn:active:not(:disabled) { opacity: 0.7; }
-.toolbar-btn--active { background: var(--sp-toolbar-btn-hover-bg); color: var(--sp-toolbar-btn-active-color); }
+.toolbar-btn--active { background: var(--sp-toolbar-item-active-bg); color: var(--sp-toolbar-btn-active-color); }
 .toolbar-btn--step { width: 26px; height: 26px; }
 .toolbar-btn--step svg { width: 16px; height: 16px; }
 .toolbar-btn:disabled { color: var(--sp-toolbar-btn-disabled-color); cursor: default; }
@@ -1746,8 +1741,9 @@ const freezeOptions = computed<FontOption[]>(() => {
 
 /* 溢出菜单：fixed 定位 + 渲染到 body，彻底隔离 stacking context */
 .overflow-menu-wrap {
-  min-width: 180px;
-  max-width: 260px;
+  box-sizing: border-box;
+  min-width: min(180px, var(--sp-menu-width));
+  max-width: min(260px, var(--sp-menu-width));
   background: var(--sp-toolbar-bg, #fff);
   border: 1px solid var(--sp-toolbar-border);
   border-radius: 4px;
@@ -1759,6 +1755,7 @@ const freezeOptions = computed<FontOption[]>(() => {
   flex-direction: column;
 }
 .overflow-menu-wrap.no-anim { transition: none !important; }
+.overflow-menu-wrap.menu-pop-leave-active { pointer-events: none; }
 .overflow-menu {
   max-height: calc(100vh - 80px);
   max-height: calc(100dvh - 80px);

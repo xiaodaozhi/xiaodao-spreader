@@ -5,6 +5,7 @@ import { fullStack } from './workbook-fixture';
 import { createInteractions } from '../src/components/spreader/composables/interactions';
 import { adjustFormulaReferences, shiftFormulaRefs } from '../src/components/spreader/core/formula';
 import { colToLabel, parseClipboardRows, serializeClipboardRows } from '../src/components/spreader/core/utils';
+import { ARROW_SIZE, HEADER_HEIGHT, HEADER_WIDTH } from '../src/components/spreader/core/constants';
 import type { SheetModelData } from '../src/components/spreader/core/types';
 
 const a1 = { startRow: 0, endRow: 0, startCol: 0, endCol: 0 };
@@ -186,6 +187,25 @@ test('one frozen row does not extend the body iteration interval during deep scr
   s.scrollY.value = s.rowPositions.value(5000)!;
   ui.render();
   assert.ok(atTop > 0 && calls <= atTop + 30, 'body traversal must remain bounded by viewport size');
+});
+
+test('scroll limits and frozen scrollbars use the drawable viewport at fractional sizes', () => {
+  const { s, us, so, bm } = fullStack();
+  s.setFreeze(6, 3);
+  const ui = createInteractions(s, us, bm, so);
+  for (const [w, h] of [[310.5, 170.25], [148.5, 64.25], [51.5, 31.25]] as const) {
+    Object.assign(so.viewSize, { w, h });
+    assert.equal(so.maxScrollX.value, s.totalWidth.value - Math.max(0, w - HEADER_WIDTH));
+    assert.equal(so.maxScrollY.value, s.totalHeight.value - Math.max(0, h - HEADER_HEIGHT));
+    s.scrollX.value = so.maxScrollX.value;
+    s.scrollY.value = so.maxScrollY.value;
+    assert.equal(ui.hScrollbarLeft.value + 2 * ARROW_SIZE + ui.hTrackW.value, w);
+    assert.equal(ui.vScrollbarTop.value + 2 * ARROW_SIZE + ui.vTrackH.value, h);
+    assert.ok(ui.hThumbW.value > 0 && ui.hThumbL.value > 0);
+    assert.ok(ui.vThumbH.value > 0 && ui.vThumbT.value > 0);
+    assert.equal(ui.hThumbL.value + ui.hThumbW.value, ui.hTrackW.value);
+    assert.equal(ui.vThumbT.value + ui.vThumbH.value, ui.vTrackH.value);
+  }
 });
 
 test('dragging past either end of a scrollbar extends only that axis once', t => {

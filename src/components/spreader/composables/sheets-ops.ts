@@ -4,7 +4,7 @@
  * 行高列宽调整、v-model 数据 emit 与模型重导入回灌等能力。
  */
 import { ref, reactive, computed, watch, nextTick, toRaw, shallowRef, type Ref, type ComputedRef } from 'vue';
-import { DEFAULT_COL_WIDTH, lightTheme, darkTheme } from '../core/constants';
+import { DEFAULT_COL_WIDTH, HEADER_WIDTH, HEADER_HEIGHT, lightTheme, darkTheme } from '../core/constants';
 import type { ThemeColors, RuntimeSheetState, SheetModelData, CellData, SelectionRange, SheetFilter, DataValidationRule, DimensionSizes } from '../core/types';
 import { resolveSize } from '../core/utils';
 import { buildOuterStyle } from '../core/theme';
@@ -1320,23 +1320,20 @@ export function createSheetsOps(
     }, { deep: true });
   }
 
-  const HEADER_WIDTH = 48;
-  const HEADER_HEIGHT = 28;
-  const SB_SIZE = 11;
   // 含 Outline gutter 偏移后的表头尺寸（网格起点偏移），保证滚动范围与拓展后的表头一致
   const headerX = () => HEADER_WIDTH + s.getOutlineGutterSize('row');
   const headerY = () => HEADER_HEIGHT + s.getOutlineGutterSize('column');
 
   // 冻结窗格下 maxScroll 公式不变：scrollX/scrollY 是 body-relative 偏移，
-  // body 可视宽 = viewSize - HEADER - SB - frozenW，max body 偏移 = totalWidth - frozenW - body可视宽
-  //              = totalWidth - frozenW - (viewSize - HEADER - SB - frozenW) = totalWidth - viewSize + HEADER + SB
+  // body 可视宽 = viewSize - HEADER - frozenW，max body 偏移 = totalWidth - frozenW - body可视宽
+  //              = totalWidth - frozenW - (viewSize - HEADER - frozenW) = totalWidth - viewSize + HEADER
   // frozenW 在推导中抵消，与未冻结时一致；clampScroll 同理，故此处无需减去冻结尺寸。
-  const maxScrollX = computed(() => Math.max(0, s.totalWidth.value - Math.max(0, viewSize.w - headerX() - SB_SIZE)));
-  const maxScrollY = computed(() => Math.max(0, s.totalHeight.value - Math.max(0, viewSize.h - headerY() - SB_SIZE)));
+  const maxScrollX = computed(() => Math.max(0, s.totalWidth.value - Math.max(0, viewSize.w - headerX())));
+  const maxScrollY = computed(() => Math.max(0, s.totalHeight.value - Math.max(0, viewSize.h - headerY())));
 
   function clampScroll(sx: number | null, sy: number | null) {
-    const gw = Math.max(0, viewSize.w - headerX() - SB_SIZE);
-    const gh = Math.max(0, viewSize.h - headerY() - SB_SIZE);
+    const gw = Math.max(0, viewSize.w - headerX());
+    const gh = Math.max(0, viewSize.h - headerY());
     const newX = sx !== null && Number.isFinite(sx) ? sx : s.scrollX.value;
     const newY = sy !== null && Number.isFinite(sy) ? sy : s.scrollY.value;
 
